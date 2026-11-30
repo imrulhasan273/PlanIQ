@@ -11,7 +11,9 @@ type ToolBinaryInfo struct {
 
 // ToolchainCapabilities captures version-gated PostgreSQL client features through PG 19+.
 type ToolchainCapabilities struct {
-	SupportsZstdLz4         bool `json:"supportsZstdLz4"`         // PG 15+
+	SupportsZstdLz4         bool `json:"supportsZstdLz4"`         // PG 15+ (true if either zstd or lz4 is compiled in)
+	SupportsZstd            bool `json:"supportsZstd"`            // PG 15+ & compiled with --with-zstd
+	SupportsLz4             bool `json:"supportsLz4"`             // PG 15+ & compiled with --with-lz4
 	SupportsIncremental     bool `json:"supportsIncremental"`     // PG 17+ (pg_basebackup --incremental & pg_combinebackup)
 	SupportsFilterFile      bool `json:"supportsFilterFile"`      // PG 17+ (pg_dump --filter)
 	SupportsNonTextDumpall  bool `json:"supportsNonTextDumpall"`  // PG 18+ (pg_dumpall --format=custom|directory|tar)
@@ -79,13 +81,18 @@ type PitrStatus struct {
 
 // ScriptExportRequest configures standalone .ps1 / .sh scheduled backup script generation.
 type ScriptExportRequest struct {
-	TargetOS      string `json:"targetOs"` // "windows_ps1" | "linux_bash"
-	RetentionDays int    `json:"retentionDays"`
-	IncludeSha256 bool   `json:"includeSha256"`
-	OutputPath    string `json:"outputPath"`
-	Database      string `json:"database"`
-	Mode          string `json:"mode"`
-	Format        string `json:"format"`
+	TargetOS         string   `json:"targetOs"` // "windows_ps1" | "macos_bash" | "ubuntu_bash" | "almalinux_bash" | "linux_bash"
+	RetentionDays    int      `json:"retentionDays"`
+	IncludeSha256    bool     `json:"includeSha256"`
+	OutputPath       string   `json:"outputPath"`
+	Database         string   `json:"database"`
+	Mode             string   `json:"mode"`
+	Format           string   `json:"format"`
+	Compression      string   `json:"compression"`
+	CompressionLevel int      `json:"compressionLevel"`
+	ParallelJobs     int      `json:"parallelJobs"`
+	Schemas          []string `json:"schemas"`
+	Tables           []string `json:"tables"`
 }
 
 // DirectCloneRequest streams pg_dump directly into pg_restore/psql with zero intermediate disk file.
@@ -192,6 +199,8 @@ type LogicalBackupRequest struct {
 	FilterRules       []BackupFilterRule `json:"filterRules"`
 	GenerateChecksum  bool               `json:"generateChecksum"`
 	ExtraArgs         string             `json:"extraArgs"`
+	ExecutionMode     string             `json:"executionMode,omitempty"` // "local" | "remote_ssh"
+	PathLocation      string             `json:"pathLocation,omitempty"`  // "local" | "remote_vps"
 }
 
 // TablespaceMapping maps a source tablespace directory to a target directory (-T old=new).
@@ -217,6 +226,7 @@ type PhysicalBackupRequest struct {
 	CombineSourceDirs       []string            `json:"combineSourceDirs"`
 	VerifyBackupDir         string              `json:"verifyBackupDir"`
 	VerifyNoParseWals       bool                `json:"verifyNoParseWals"`
+	PathLocation            string              `json:"pathLocation,omitempty"` // "local" | "remote_vps"
 }
 
 // TocEntry represents one entry listed by `pg_restore --list`.
@@ -242,6 +252,7 @@ type RestoreRequest struct {
 	ExitOnError       bool     `json:"exitOnError"`
 	ParallelJobs      int      `json:"parallelJobs"`
 	NoOwner           bool     `json:"noOwner"`
+	RestoreRole       string   `json:"restoreRole"`
 	NoPrivileges      bool     `json:"noPrivileges"`
 	NoTablespaces     bool     `json:"noTablespaces"`
 	ContentMode       string   `json:"contentMode"` // "full" | "schema_only" | "data_only"
@@ -257,7 +268,10 @@ type RestoreRequest struct {
 	BoostRestore      bool     `json:"boostRestore"`
 	BoostMem          string   `json:"boostMem"`
 	RunAnalyzeAfter   bool     `json:"runAnalyzeAfter"`
-	ExtraArgs         string   `json:"extraArgs"`
+	ExtraArgs                   string `json:"extraArgs"`
+	ExecutionMode               string `json:"executionMode,omitempty"` // "local" | "remote_ssh"
+	PathLocation                string `json:"pathLocation,omitempty"`  // "local" | "remote_vps"
+	SafetySnapshotBeforeRestore bool   `json:"safetySnapshotBeforeRestore,omitempty"`
 }
 
 // BackupCommandPreview returns the rendered CLI command(s) for UI inspection without secrets.
@@ -311,4 +325,179 @@ type BackupStatusEvent struct {
 	OutputPath   string `json:"outputPath"`
 	SizeBytes    int64  `json:"sizeBytes"`
 	ErrorMessage string `json:"errorMessage,omitempty"`
+}
+
+// PgReplicationSender represents a row from pg_stat_replication.
+type PgReplicationSender struct {
+	PID             int    `json:"pid"`
+	Username        string `json:"usename"`
+	ApplicationName string `json:"applicationName"`
+	ClientAddr      string `json:"clientAddr"`
+	State           string `json:"state"`
+	SyncState       string `json:"syncState"`
+	SentLSN         string `json:"sentLsn"`
+	WriteLSN        string `json:"writeLsn"`
+	FlushLSN        string `json:"flushLsn"`
+	ReplayLSN       string `json:"replayLsn"`
+	WriteLag        string `json:"writeLag"`
+	FlushLag        string `json:"flushLag"`
+	ReplayLag       string `json:"replayLag"`
+	LagBytes        int64  `json:"lagBytes"`
+	ReplyTime       string `json:"replyTime"`
+}
+
+// PgReplicationSlot represents a row from pg_replication_slots.
+type PgReplicationSlot struct {
+	SlotName          string `json:"slotName"`
+	Plugin            string `json:"plugin"`
+	SlotType          string `json:"slotType"`
+	Database          string `json:"database"`
+	Active            bool   `json:"active"`
+	ActivePID         int    `json:"activePid"`
+	RestartLSN        string `json:"restartLsn"`
+	ConfirmedFlushLSN string `json:"confirmedFlushLsn"`
+	WalStatus         string `json:"walStatus"`
+	RetainedBytes     int64  `json:"retainedBytes"`
+}
+
+// PgPublicationInfo represents a logical publication in a database.
+type PgPublicationInfo struct {
+	Database   string   `json:"database"`
+	PubName    string   `json:"pubName"`
+	AllTables  bool     `json:"allTables"`
+	Insert     bool     `json:"insert"`
+	Update     bool     `json:"update"`
+	Delete     bool     `json:"delete"`
+	Truncate   bool     `json:"truncate"`
+	TableCount int      `json:"tableCount"`
+	Tables     []string `json:"tables"`
+}
+
+// PgSubscriptionInfo represents a logical subscription from pg_stat_subscription.
+type PgSubscriptionInfo struct {
+	Database           string `json:"database"`
+	SubName            string `json:"subName"`
+	Enabled            bool   `json:"enabled"`
+	PID                int    `json:"pid"`
+	ReceivedLSN        string `json:"receivedLsn"`
+	LatestEndLSN       string `json:"latestEndLsn"`
+	LastMsgSendTime    string `json:"lastMsgSendTime"`
+	LastMsgReceiptTime string `json:"lastMsgReceiptTime"`
+}
+
+// PgWalReceiverInfo represents pg_stat_wal_receiver on a standby node.
+type PgWalReceiverInfo struct {
+	Status             string `json:"status"`
+	SenderHost         string `json:"senderHost"`
+	SenderPort         int    `json:"senderPort"`
+	SlotName           string `json:"slotName"`
+	ReceivedLSN        string `json:"receivedLsn"`
+	LatestEndLSN       string `json:"latestEndLsn"`
+	LastMsgReceiptTime string `json:"lastMsgReceiptTime"`
+}
+
+// PgActiveStreamInfo represents a live replication or backup/clone stream in pg_stat_activity.
+type PgActiveStreamInfo struct {
+	PID             int    `json:"pid"`
+	Database        string `json:"database"`
+	Username        string `json:"usename"`
+	ApplicationName string `json:"applicationName"`
+	ClientAddr      string `json:"clientAddr"`
+	BackendType     string `json:"backendType"`
+	State           string `json:"state"`
+	BackendStart    string `json:"backendStart"`
+	Query           string `json:"query"`
+}
+
+// PgDatabaseSyncStatus summarizes the replication/sync posture of an individual database.
+type PgDatabaseSyncStatus struct {
+	Database          string   `json:"database"`
+	SizeBytes         int64    `json:"sizeBytes"`
+	SyncType          string   `json:"syncType"`
+	SyncState         string   `json:"syncState"`
+	SyncMode          string   `json:"syncMode"`
+	Targets           []string `json:"targets"`
+	LagBytes          int64    `json:"lagBytes"`
+	PublicationCount  int      `json:"publicationCount"`
+	SubscriptionCount int      `json:"subscriptionCount"`
+	SlotCount         int      `json:"slotCount"`
+}
+
+// PgSubTableSync represents per-table logical subscription sync progress from pg_subscription_rel.
+type PgSubTableSync struct {
+	SubName      string `json:"subName"`
+	Schema       string `json:"schema"`
+	TableName    string `json:"tableName"`
+	SyncState    string `json:"syncState"`
+	SyncStateRaw string `json:"syncStateRaw"`
+	LSN          string `json:"lsn"`
+}
+
+// PgPublishedTableHealth represents a published table and its REPLICA IDENTITY / PK readiness.
+type PgPublishedTableHealth struct {
+	PubName         string `json:"pubName"`
+	Schema          string `json:"schema"`
+	TableName       string `json:"tableName"`
+	ReplicaIdentity string `json:"replicaIdentity"`
+	HasPrimaryKey   bool   `json:"hasPrimaryKey"`
+	Warning         string `json:"warning,omitempty"`
+}
+
+// PgSubscriptionErrorStat represents apply/sync error counts from pg_stat_subscription_stats (PG 15+).
+type PgSubscriptionErrorStat struct {
+	SubName         string `json:"subName"`
+	ApplyErrorCount int64  `json:"applyErrorCount"`
+	SyncErrorCount  int64  `json:"syncErrorCount"`
+	StatsReset      string `json:"statsReset"`
+}
+
+// PgDbConflictStat represents standby query conflicts from pg_stat_database_conflicts.
+type PgDbConflictStat struct {
+	Database        string `json:"database"`
+	ConflTablespace int64  `json:"conflTablespace"`
+	ConflLock       int64  `json:"conflLock"`
+	ConflSnapshot   int64  `json:"conflSnapshot"`
+	ConflBufferpin  int64  `json:"conflBufferpin"`
+	ConflDeadlock   int64  `json:"conflDeadlock"`
+	TotalConflicts  int64  `json:"totalConflicts"`
+}
+
+// PgWalHealthInfo summarizes pg_wal disk footprint and pg_stat_archiver status.
+type PgWalHealthInfo struct {
+	WalDirBytes        int64  `json:"walDirBytes"`
+	WalFileCount       int    `json:"walFileCount"`
+	WalKeepSize        string `json:"walKeepSize"`
+	MaxSlotWalKeepSize string `json:"maxSlotWalKeepSize"`
+	ArchiveMode        string `json:"archiveMode"`
+	ArchivedCount      int64  `json:"archivedCount"`
+	FailedCount        int64  `json:"failedCount"`
+	LastArchivedWal    string `json:"lastArchivedWal"`
+	LastArchivedTime   string `json:"lastArchivedTime"`
+	LastFailedWal      string `json:"lastFailedWal"`
+}
+
+// PgSyncOverview aggregates cluster-wide and per-database PostgreSQL replication & streaming status.
+type PgSyncOverview struct {
+	ServerRole              string                    `json:"serverRole"`
+	IsInRecovery            bool                      `json:"isInRecovery"`
+	WalLevel                string                    `json:"walLevel"`
+	SynchronousCommit       string                    `json:"synchronousCommit"`
+	SynchronousStandbyNames string                    `json:"synchronousStandbyNames"`
+	CurrentWalLSN           string                    `json:"currentWalLsn"`
+	ReplayPaused            bool                      `json:"replayPaused"`
+	MaxWalSenders           int                       `json:"maxWalSenders"`
+	MaxReplicationSlots     int                       `json:"maxReplicationSlots"`
+	WalReceiver             *PgWalReceiverInfo        `json:"walReceiver,omitempty"`
+	WalHealth               PgWalHealthInfo           `json:"walHealth"`
+	Senders                 []PgReplicationSender     `json:"senders"`
+	Slots                   []PgReplicationSlot       `json:"slots"`
+	Publications            []PgPublicationInfo       `json:"publications"`
+	Subscriptions           []PgSubscriptionInfo      `json:"subscriptions"`
+	SubTableSyncs           []PgSubTableSync          `json:"subTableSyncs"`
+	PublishedTables         []PgPublishedTableHealth  `json:"publishedTables"`
+	SubErrors               []PgSubscriptionErrorStat `json:"subErrors"`
+	DbConflicts             []PgDbConflictStat        `json:"dbConflicts"`
+	ActiveStreams           []PgActiveStreamInfo      `json:"activeStreams"`
+	Databases               []PgDatabaseSyncStatus    `json:"databases"`
+	CheckedAt               string                    `json:"checkedAt"`
 }

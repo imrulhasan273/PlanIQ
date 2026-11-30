@@ -32,10 +32,12 @@ import {
   RotateCcw,
   EyeOff,
   ShieldCheck,
+  Terminal,
 } from 'lucide-react';
 import { PlanAnalysis } from '../types/plan';
 import { ConnectionStatus, WindowsUserInfo, DBConnectionProfile } from '../types/livedb';
 import { GetSavedDBConnections, ConnectLiveDB } from '../../wailsjs/go/main/App';
+import { ProdConfirmModal } from './ProdConfirmModal';
 
 interface NavbarProps {
   plan: PlanAnalysis | null;
@@ -57,7 +59,54 @@ interface NavbarProps {
   isLoading: boolean;
   isDark: boolean;
   onToggleTheme: () => void;
+  isSshConsoleOpen?: boolean;
+  onToggleSshConsole?: () => void;
+  onLiveStatusChange?: (status: ConnectionStatus) => void;
 }
+
+export const formatServerBadgeName = (serverName: string): string => {
+  const trimmed = (serverName || '').trim();
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed.split('.')[0];
+};
+
+export const getEnvBadgeStyle = (env?: string): { label: string; bg: string; color: string; border: string } | null => {
+  switch ((env || '').toLowerCase()) {
+    case 'prod':
+      return {
+        label: 'PROD',
+        bg: 'rgba(244, 63, 94, 0.16)',
+        color: '#fda4af',
+        border: 'rgba(244, 63, 94, 0.45)',
+      };
+    case 'stg':
+    case 'staging':
+      return {
+        label: 'STG',
+        bg: 'rgba(245, 158, 11, 0.16)',
+        color: '#fcd34d',
+        border: 'rgba(245, 158, 11, 0.45)',
+      };
+    case 'dev':
+      return {
+        label: 'DEV',
+        bg: 'rgba(16, 185, 129, 0.16)',
+        color: '#6ee7b7',
+        border: 'rgba(16, 185, 129, 0.4)',
+      };
+    case 'qa':
+      return {
+        label: 'QA',
+        bg: 'rgba(168, 85, 247, 0.16)',
+        color: '#c084fc',
+        border: 'rgba(168, 85, 247, 0.45)',
+      };
+    default:
+      return null;
+  }
+};
 
 export const Navbar: React.FC<NavbarProps> = ({
   plan,
@@ -79,6 +128,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   isLoading,
   isDark,
   onToggleTheme,
+  isSshConsoleOpen = false,
+  onToggleSshConsole,
+  onLiveStatusChange,
 }) => {
   const [openMenu, setOpenMenu] = useState<'diagnostics' | 'optimization' | null>(null);
   const [isConnDropdownOpen, setIsConnDropdownOpen] = useState<boolean>(false);
@@ -86,6 +138,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isTopEngineDropdownOpen, setIsTopEngineDropdownOpen] = useState<boolean>(false);
   const [isExportDropdownOpen, setIsExportDropdownOpen] = useState<boolean>(false);
   const [savedProfiles, setSavedProfiles] = useState<DBConnectionProfile[]>([]);
+  const [prodConsoleConfirmOpen, setProdConsoleConfirmOpen] = useState(false);
   const timerRef = useRef<any>(null);
   const diagRef = useRef<HTMLDivElement>(null);
   const optRef = useRef<HTMLDivElement>(null);
@@ -122,7 +175,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         onSelectEngine(profEngine);
       }
       if (typeof window !== 'undefined' && (window as any).go?.main?.App?.ConnectLiveDB) {
-        await ConnectLiveDB({
+        const status = await ConnectLiveDB({
           engine: profEngine,
           server: p.server,
           port: Number(p.port) || (profEngine === 'postgresql' ? 5432 : 1433),
@@ -136,8 +189,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           timeoutSeconds: Number(p.timeoutSeconds) || 4,
           allowRbacWrite: Boolean(p.allowRbacWrite),
           allowBackupRestore: Boolean(p.allowBackupRestore),
+          environment: p.environment || '',
+          sshTunnel: p.sshTunnel,
         } as any);
-        setActiveTab('liveradar');
+        if (status && status.connected) {
+          onLiveStatusChange?.(status);
+          setActiveTab('liveradar');
+        } else {
+          onOpenLiveModal();
+        }
       }
     } catch (err) {
       console.error('Quick connect failed:', err);
@@ -149,11 +209,13 @@ export const Navbar: React.FC<NavbarProps> = ({
     activeTab === 'overview' ||
     activeTab === 'visualizer' ||
     activeTab === 'batchflow' ||
-    activeTab === 'waitstats';
+    activeTab === 'waitstats' ||
+    activeTab === 'schemadiff';
   const isOptimizationActive =
     activeTab === 'indexes' ||
     activeTab === 'advisor' ||
-    activeTab === 'comparator';
+    activeTab === 'comparator' ||
+    activeTab === 'scratchpad';
   const isPlaybookActive = activeTab === 'playbook';
   const isDeadlockActive = activeTab === 'deadlock';
   const isPg = selectedEngine === 'postgresql' || plan?.engine === 'postgresql';
@@ -449,20 +511,83 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             )}
 
+            {liveStatus?.connected && liveStatus?.sshTunneled && liveStatus?.allowSshConsole && onToggleSshConsole && (
+              <button
+                type="button"
+                className={`btn btn-sm top-action-btn ${isSshConsoleOpen ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  if (!isSshConsoleOpen && liveStatus.environment?.toLowerCase() === 'prod') {
+                    setProdConsoleConfirmOpen(true);
+                    return;
+                  }
+                  onToggleSshConsole();
+                }}
+                title={`Toggle DBA SSH Console (${liveStatus.sshTarget || 'VPS shell'})`}
+                style={{ gap: '5px' }}
+              >
+                <Terminal size={13} />
+                <span>Console</span>
+              </button>
+            )}
+
             <div className="live-conn-dropdown-wrap" ref={connDropdownRef}>
               {liveStatus && liveStatus.connected ? (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm top-action-btn live-conn-btn"
+                  style={
+                    liveStatus.environment === 'prod'
+                      ? { borderColor: 'rgba(244, 63, 94, 0.55)' }
+                      : liveStatus.environment === 'stg' || liveStatus.environment === 'staging'
+                        ? { borderColor: 'rgba(245, 158, 11, 0.5)' }
+                        : undefined
+                  }
                   onClick={() => {
                     setIsConnDropdownOpen(!isConnDropdownOpen);
                     refreshSavedProfiles();
                   }}
-                  title={`Connected to ${liveStatus.serverName} (${liveStatus.databaseName}) - Click to switch saved connection`}
+                  title={`Connected to ${liveStatus.serverName} (${liveStatus.databaseName})${
+                    liveStatus.sshTunneled ? ` via SSH (${liveStatus.sshTarget || 'tunnel'})` : ''
+                  } - Click to switch saved connection`}
                 >
                   <span className="live-status-dot" />
-                  <span className="live-server-name">{liveStatus.serverName.split('.')[0]}</span>
+                  <span className="live-server-name">{formatServerBadgeName(liveStatus.serverName)}</span>
                   <span className="live-db-name">({liveStatus.databaseName})</span>
+                  {(() => {
+                    const eb = getEnvBadgeStyle(liveStatus.environment);
+                    if (!eb) return null;
+                    return (
+                      <span
+                        style={{
+                          fontSize: '9px',
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          background: eb.bg,
+                          border: `1px solid ${eb.border}`,
+                          color: eb.color,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {eb.label}
+                      </span>
+                    );
+                  })()}
+                  {liveStatus.sshTunneled && (
+                    <span
+                      style={{
+                        fontSize: '9px',
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        background: 'rgba(6, 182, 212, 0.18)',
+                        border: '1px solid rgba(6, 182, 212, 0.35)',
+                        color: '#67e8f9',
+                        fontWeight: 700,
+                        letterSpacing: '0.03em',
+                      }}
+                    >
+                      SSH
+                    </span>
+                  )}
                   <ChevronDown size={11} className={`conn-dropdown-chevron ${isConnDropdownOpen ? 'open' : ''}`} />
                 </button>
               ) : (
@@ -567,6 +692,39 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 >
                                   {profEngine === 'postgresql' ? '🐘 PG' : '🗄️ SQL'}
                                 </span>
+                                {(() => {
+                                  const eb = getEnvBadgeStyle(p.environment);
+                                  if (!eb) return null;
+                                  return (
+                                    <span
+                                      style={{
+                                        fontSize: '9px',
+                                        padding: '1px 5px',
+                                        borderRadius: '4px',
+                                        background: eb.bg,
+                                        border: `1px solid ${eb.border}`,
+                                        color: eb.color,
+                                        fontWeight: 700,
+                                      }}
+                                    >
+                                      {eb.label}
+                                    </span>
+                                  );
+                                })()}
+                                {p.sshTunnel?.enabled && (
+                                  <span
+                                    style={{
+                                      fontSize: '9px',
+                                      padding: '1px 5px',
+                                      borderRadius: '4px',
+                                      background: 'rgba(6, 182, 212, 0.15)',
+                                      color: '#67e8f9',
+                                      fontWeight: 700,
+                                    }}
+                                  >
+                                    SSH
+                                  </span>
+                                )}
                                 {p.isDefault && <Star size={10} fill="#f59e0b" color="#f59e0b" />}
                                 {isActive && <span className="nav-conn-active-badge">ACTIVE</span>}
                               </div>
@@ -941,6 +1099,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                   {activeTab === 'waitstats' && <Check size={14} color="#fbbf24" className="flyout-check" />}
                 </button>
+
+                {isPg && (
+                  <button
+                    type="button"
+                    className={`flyout-item ${activeTab === 'schemadiff' ? 'active' : ''}`}
+                    onClick={(e) => handleSelectTab('schemadiff', e)}
+                  >
+                    <div className="flyout-item-icon-box sky-box">
+                      <GitCompare size={16} color="#38bdf8" />
+                    </div>
+                    <div className="flyout-item-text">
+                      <div className="flyout-item-headline">
+                        <span className="flyout-title">Schema Diff</span>
+                        <span className="flyout-badge sky-badge">DEV → STG → PROD</span>
+                      </div>
+                      <span className="flyout-desc">
+                        Compare tables, indexes, and constraints between saved profiles and preview safe migration DDL
+                      </span>
+                    </div>
+                    {activeTab === 'schemadiff' && <Check size={14} color="#38bdf8" className="flyout-check" />}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -968,7 +1148,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="category-title">Optimization & Tuning</span>
               {isOptimizationActive && (
                 <span className="category-active-hint">
-                  {activeTab === 'indexes' ? 'Indexes' : activeTab === 'advisor' ? (isPg ? 'PG Doctor' : 'AI Doctor') : 'Comparator'}
+                  {activeTab === 'indexes' ? 'Indexes' : activeTab === 'advisor' ? (isPg ? 'PG Doctor' : 'AI Doctor') : activeTab === 'scratchpad' ? 'Scratchpad' : 'Comparator'}
                 </span>
               )}
               <ChevronDown size={13} className={`chevron-icon ${openMenu === 'optimization' ? 'open' : ''}`} />
@@ -983,8 +1163,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onMouseLeave={handleMenuLeave}
               >
                 <div className="dropdown-flyout-header">
-                  <span className="flyout-section-title">Query & Index Tuning Tools</span>
+                  <span className="flyout-section-title">Query &amp; Index Tuning Tools</span>
                 </div>
+
+                <button
+                  type="button"
+                  className={`flyout-item ${activeTab === 'scratchpad' ? 'active' : ''}`}
+                  onClick={(e) => handleSelectTab('scratchpad', e)}
+                >
+                  <div className="flyout-item-icon-box sky-box">
+                    <Code2 size={16} color="#38bdf8" />
+                  </div>
+                  <div className="flyout-item-text">
+                    <div className="flyout-item-headline">
+                      <span className="flyout-title">SQL Scratchpad</span>
+                      <span className="flyout-badge sky-badge">Read-Only + EXPLAIN</span>
+                    </div>
+                    <span className="flyout-desc">
+                      Run read-only queries in Monaco and jump straight into PlanIQ&apos;s visual execution tree
+                    </span>
+                  </div>
+                  {activeTab === 'scratchpad' && <Check size={14} color="#38bdf8" className="flyout-check" />}
+                </button>
 
                 <button
                   type="button"
@@ -1190,6 +1390,20 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
       </div>
+
+      <ProdConfirmModal
+        isOpen={prodConsoleConfirmOpen}
+        actionTitle="Open DBA SSH Console"
+        targetLabel={`${formatServerBadgeName(liveStatus?.serverName || '')} (${liveStatus?.sshTarget || 'SSH'})`}
+        description="You are about to open an interactive shell on a PROD-tagged server. Commands executed here run directly on the production VPS."
+        confirmLabel="Open PROD Console"
+        requireTypedProd
+        onCancel={() => setProdConsoleConfirmOpen(false)}
+        onConfirm={() => {
+          setProdConsoleConfirmOpen(false);
+          onToggleSshConsole?.();
+        }}
+      />
     </header>
   );
 };

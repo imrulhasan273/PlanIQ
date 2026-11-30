@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	sysruntime "runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/imrulhasan273/PlanIQ/pkg/advisor"
@@ -242,10 +246,357 @@ func (a *App) ConnectLiveDB(cfg livedb.ConnectionConfig) (*livedb.ConnectionStat
 	return client.Connect(a.ctx, cfg)
 }
 
+// TestSSHTunnel verifies an SSH bastion handshake and reachability of the target database host/port.
+func (a *App) TestSSHTunnel(cfg livedb.ConnectionConfig) (string, error) {
+	if cfg.SSHTunnel == nil || !cfg.SSHTunnel.Enabled {
+		return "", fmt.Errorf("SSH tunnel is not enabled")
+	}
+	port := cfg.Port
+	if port <= 0 {
+		if cfg.Engine == "postgresql" {
+			port = 5432
+		} else {
+			port = 1433
+		}
+	}
+	return livedb.TestSSHTunnelConnection(a.ctx, *cfg.SSHTunnel, cfg.Server, port)
+}
+
+// PickSSHPrivateKeyFile opens a file dialog (defaulting to ~/.ssh) to select an SSH private key.
+func (a *App) PickSSHPrivateKeyFile() (string, error) {
+	home, _ := os.UserHomeDir()
+	sshDir := filepath.Join(home, ".ssh")
+	if _, err := os.Stat(sshDir); err != nil {
+		sshDir = home
+	}
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:            "Select SSH Private Key",
+		DefaultDirectory: sshDir,
+	})
+}
+
+// GetSSHConfigAliases reads non-wildcard Host blocks from ~/.ssh/config for 1-click import.
+func (a *App) GetSSHConfigAliases() ([]livedb.SSHConfigAlias, error) {
+	return livedb.ListSSHConfigAliases()
+}
+
+func profileToLiveConfig(p configdb.DBConnectionProfile) livedb.ConnectionConfig {
+	var tun *livedb.SSHTunnelConfig
+	if p.SSHTunnel != nil {
+		tun = &livedb.SSHTunnelConfig{
+			Enabled:        p.SSHTunnel.Enabled,
+			Host:           p.SSHTunnel.Host,
+			Port:           p.SSHTunnel.Port,
+			Username:       p.SSHTunnel.Username,
+			AuthType:       p.SSHTunnel.AuthType,
+			PrivateKeyPath: p.SSHTunnel.PrivateKeyPath,
+			Passphrase:     p.SSHTunnel.Passphrase,
+			Password:       p.SSHTunnel.Password,
+			StrictHostKey:  p.SSHTunnel.StrictHostKey,
+			AllowConsole:   p.SSHTunnel.AllowConsole,
+		}
+	}
+	return livedb.ConnectionConfig{
+		Engine:                 p.Engine,
+		Server:                 p.Server,
+		Port:                   p.Port,
+		Database:               p.Database,
+		AuthType:               p.AuthType,
+		Username:               p.Username,
+		Password:               p.Password,
+		Encrypt:                p.Encrypt,
+		TrustServerCertificate: p.TrustServerCertificate,
+		ApplicationIntent:      p.ApplicationIntent,
+		TimeoutSeconds:         p.TimeoutSeconds,
+		AllowRbacWrite:         p.AllowRbacWrite,
+		AllowBackupRestore:     p.AllowBackupRestore,
+		Environment:            p.Environment,
+		SSHTunnel:              tun,
+	}
+}
+
+// ComparePostgresSchemas compares two saved PostgreSQL profiles (e.g., DEV -> STG -> PROD) and generates safe migration DDL.
+func (a *App) ComparePostgresSchemas(sourceProfileID string, targetProfileID string) (*livedb.SchemaDiffReport, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	list, err := store.GetDBConnections()
+	if err != nil {
+		return nil, err
+	}
+	var srcProf, tgtProf *configdb.DBConnectionProfile
+	for i := range list {
+		if list[i].ID == sourceProfileID {
+			srcProf = &list[i]
+		}
+		if list[i].ID == targetProfileID {
+			tgtProf = &list[i]
+		}
+	}
+	if srcProf == nil {
+		return nil, fmt.Errorf("source connection profile not found")
+	}
+	if tgtProf == nil {
+		return nil, fmt.Errorf("target connection profile not found")
+	}
+	return livedb.ComparePostgresSchemas(
+		a.ctx,
+		srcProf.Name,
+		tgtProf.Name,
+		srcProf.Environment,
+		tgtProf.Environment,
+		profileToLiveConfig(*srcProf),
+		profileToLiveConfig(*tgtProf),
+	)
+}
+
 // DisconnectLiveDB closes the active live SQL Server connection
 func (a *App) DisconnectLiveDB() error {
 	client := livedb.GetClient()
 	return client.Disconnect()
+}
+
+// StartSSHConsole opens an interactive PTY shell over the active SSH tunnel and streams output events.
+func (a *App) StartSSHConsole(cols int, rows int) error {
+	client := livedb.GetClient()
+	return client.StartSSHConsole(
+		cols,
+		rows,
+		func(chunk string) {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "ssh:console:output", chunk)
+			}
+		},
+		func() {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "ssh:console:closed", true)
+			}
+		},
+	)
+}
+
+// WriteSSHConsole forwards input bytes/commands to the active SSH PTY session.
+func (a *App) WriteSSHConsole(data string) error {
+	return livedb.GetClient().WriteSSHConsole(data)
+}
+
+// ResizeSSHConsole resizes the remote SSH PTY window.
+func (a *App) ResizeSSHConsole(cols int, rows int) error {
+	return livedb.GetClient().ResizeSSHConsole(cols, rows)
+}
+
+// CloseSSHConsole closes the active SSH PTY shell without closing the database tunnel.
+func (a *App) CloseSSHConsole() error {
+	return livedb.GetClient().CloseSSHConsole()
+}
+
+// StartSSHConsoleTab opens a named interactive PTY shell tab over the active SSH tunnel.
+func (a *App) StartSSHConsoleTab(tabID string, cols int, rows int) error {
+	client := livedb.GetClient()
+	return client.StartSSHConsoleTab(
+		tabID,
+		cols,
+		rows,
+		func(chunk string) {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "ssh:console:output:"+tabID, chunk)
+			}
+		},
+		func() {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "ssh:console:closed:"+tabID, true)
+			}
+		},
+	)
+}
+
+// WriteSSHConsoleTab forwards input bytes/commands to a specific SSH PTY tab session.
+func (a *App) WriteSSHConsoleTab(tabID string, data string) error {
+	return livedb.GetClient().WriteSSHConsoleTab(tabID, data)
+}
+
+// ResizeSSHConsoleTab resizes a specific remote SSH PTY tab window.
+func (a *App) ResizeSSHConsoleTab(tabID string, cols int, rows int) error {
+	return livedb.GetClient().ResizeSSHConsoleTab(tabID, cols, rows)
+}
+
+// CloseSSHConsoleTab closes a single SSH PTY tab without closing other tabs or the DB tunnel.
+func (a *App) CloseSSHConsoleTab(tabID string) error {
+	return livedb.GetClient().CloseSSHConsoleTab(tabID)
+}
+
+// UploadSSHBytes uploads base64-encoded file bytes (e.g., drag-and-drop) to remotePath on the VPS.
+func (a *App) UploadSSHBytes(remotePath string, base64Data string) (int64, error) {
+	raw, err := base64.StdEncoding.DecodeString(base64Data)
+	if err != nil {
+		return 0, fmt.Errorf("invalid base64 payload: %w", err)
+	}
+	return livedb.GetClient().UploadBytesToSSH(remotePath, raw)
+}
+
+// PickAndUploadFileToSSH opens a local file picker and uploads the selected file to remoteDir on the VPS.
+func (a *App) PickAndUploadFileToSSH(remoteDir string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("application context unavailable")
+	}
+	localPath, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select File to Upload via SSH",
+	})
+	if err != nil || strings.TrimSpace(localPath) == "" {
+		return "", err
+	}
+	dir := strings.TrimSpace(remoteDir)
+	if dir == "" {
+		dir = "/tmp"
+	}
+	remotePath := path.Join(dir, filepath.Base(localPath))
+	if _, err := livedb.GetClient().UploadLocalFileToSSH(localPath, remotePath); err != nil {
+		return "", err
+	}
+	return remotePath, nil
+}
+
+// DownloadFileFromSSH prompts for a local save location and downloads remotePath from the VPS.
+func (a *App) DownloadFileFromSSH(remotePath string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("application context unavailable")
+	}
+	remotePath = strings.TrimSpace(remotePath)
+	if remotePath == "" {
+		return "", fmt.Errorf("remote file path is required")
+	}
+	savePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Save Remote File",
+		DefaultFilename: path.Base(remotePath),
+	})
+	if err != nil || strings.TrimSpace(savePath) == "" {
+		return "", err
+	}
+	if _, err := livedb.GetClient().DownloadRemoteFileFromSSH(remotePath, savePath); err != nil {
+		return "", err
+	}
+	return savePath, nil
+}
+
+// ListRemoteSSHDir lists files and folders at dir on the active SSH-tunneled VPS.
+func (a *App) ListRemoteSSHDir(dir string) (*livedb.RemoteDirListing, error) {
+	return livedb.GetClient().ListRemoteSSHDir(dir)
+}
+
+// CreateRemoteSSHDir creates a directory on the active SSH-tunneled VPS.
+func (a *App) CreateRemoteSSHDir(dir string) error {
+	return livedb.GetClient().CreateRemoteSSHDir(dir)
+}
+
+// InspectRemoteLinuxUsers runs a read-only inspection of Linux users, groups, SSH keys, and sudoers on the active SSH VPS.
+func (a *App) InspectRemoteLinuxUsers() (*livedb.LinuxUsersOverview, error) {
+	return livedb.GetClient().InspectRemoteLinuxUsers()
+}
+
+// SaveTerminalLogDialog opens a native Save dialog and writes terminal scrollback to a .log or .txt file.
+func (a *App) SaveTerminalLogDialog(defaultFilename string, content string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("application context unavailable")
+	}
+	if strings.TrimSpace(defaultFilename) == "" {
+		defaultFilename = fmt.Sprintf("planiq-ssh-%s.log", time.Now().Format("20060102-150405"))
+	}
+	savePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Export Terminal Output",
+		DefaultFilename: defaultFilename,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Log Files (*.log, *.txt)", Pattern: "*.log;*.txt"},
+		},
+	})
+	if err != nil || strings.TrimSpace(savePath) == "" {
+		return "", err
+	}
+	if err := os.WriteFile(savePath, []byte(content), 0644); err != nil {
+		return "", err
+	}
+	return savePath, nil
+}
+
+// GetSSHCustomCommands returns all saved SSH console commands from SQLite.
+func (a *App) GetSSHCustomCommands() ([]configdb.SSHCustomCommand, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.GetSSHCustomCommands()
+}
+
+// SaveSSHCustomCommand saves or updates a custom SSH console command in SQLite.
+func (a *App) SaveSSHCustomCommand(cmd configdb.SSHCustomCommand) (*configdb.SSHCustomCommand, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.SaveSSHCustomCommand(cmd)
+}
+
+// DeleteSSHCustomCommand removes a custom SSH console command from SQLite.
+func (a *App) DeleteSSHCustomCommand(id string) error {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return err
+	}
+	return store.DeleteSSHCustomCommand(id)
+}
+
+// GetSqlScratchpadItems returns saved snippets or query history from SQLite.
+func (a *App) GetSqlScratchpadItems(kind string, limit int) ([]configdb.SqlScratchpadItem, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.GetSqlScratchpadItems(kind, limit)
+}
+
+// SaveSqlScratchpadItem saves or updates a SQL scratchpad snippet or query history entry in SQLite.
+func (a *App) SaveSqlScratchpadItem(item configdb.SqlScratchpadItem) (*configdb.SqlScratchpadItem, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.SaveSqlScratchpadItem(item)
+}
+
+// DeleteSqlScratchpadItem deletes a SQL scratchpad snippet or history entry from SQLite.
+func (a *App) DeleteSqlScratchpadItem(id string) error {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return err
+	}
+	return store.DeleteSqlScratchpadItem(id)
+}
+
+// SaveTextExportDialog opens a native Save dialog and writes exported text (CSV, JSON, MD, SQL) to disk.
+func (a *App) SaveTextExportDialog(title string, defaultFilename string, filterPattern string, content string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("application context unavailable")
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "Save Export"
+	}
+	if strings.TrimSpace(filterPattern) == "" {
+		filterPattern = "*.*"
+	}
+	savePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           title,
+		DefaultFilename: defaultFilename,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Export File", Pattern: filterPattern},
+		},
+	})
+	if err != nil || strings.TrimSpace(savePath) == "" {
+		return "", err
+	}
+	if err := os.WriteFile(savePath, []byte(content), 0644); err != nil {
+		return "", err
+	}
+	return savePath, nil
 }
 
 // GetLiveDBStatus returns current connection status
@@ -270,6 +621,11 @@ func (a *App) GetLiveSessionPlan(planHandleHex string) (string, error) {
 func (a *App) GetLiveQueryPlan(queryText string) (string, error) {
 	client := livedb.GetClient()
 	return client.ExplainQuery(a.ctx, queryText)
+}
+
+// RunReadOnlySQL executes a read-only query (SELECT/WITH/SHOW/EXPLAIN) for the SQL Scratchpad.
+func (a *App) RunReadOnlySQL(queryText string) (*livedb.ReadOnlyQueryResult, error) {
+	return livedb.GetClient().RunReadOnlyQuery(a.ctx, queryText)
 }
 
 // GetLiveQueryStore pulls top resource-consuming queries from Query Store (default 24h)
@@ -486,6 +842,93 @@ func (a *App) TestDBConnection(cfg livedb.ConnectionConfig) (*livedb.ConnectionS
 	return client.TestConnection(a.ctx, cfg)
 }
 
+// ConnectionPingResult holds reachability and round-trip latency for a saved connection profile.
+type ConnectionPingResult struct {
+	ID        string `json:"id"`
+	OK        bool   `json:"ok"`
+	LatencyMs int64  `json:"latencyMs"`
+	SshOK     bool   `json:"sshOk"`
+	Error     string `json:"error,omitempty"`
+}
+
+// TestAllDBConnections concurrently pings all saved connection profiles and returns their latency and status.
+func (a *App) TestAllDBConnections() ([]ConnectionPingResult, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := store.GetDBConnections()
+	if err != nil {
+		return nil, err
+	}
+	results := make([]ConnectionPingResult, len(profiles))
+	client := livedb.GetClient()
+
+	var wg sync.WaitGroup
+	for i, p := range profiles {
+		wg.Add(1)
+		go func(idx int, prof configdb.DBConnectionProfile) {
+			defer wg.Done()
+			var tun *livedb.SSHTunnelConfig
+			if prof.SSHTunnel != nil {
+				tun = &livedb.SSHTunnelConfig{
+					Enabled:        prof.SSHTunnel.Enabled,
+					Host:           prof.SSHTunnel.Host,
+					Port:           prof.SSHTunnel.Port,
+					Username:       prof.SSHTunnel.Username,
+					AuthType:       prof.SSHTunnel.AuthType,
+					PrivateKeyPath: prof.SSHTunnel.PrivateKeyPath,
+					Passphrase:     prof.SSHTunnel.Passphrase,
+					Password:       prof.SSHTunnel.Password,
+					StrictHostKey:  prof.SSHTunnel.StrictHostKey,
+					AllowConsole:   prof.SSHTunnel.AllowConsole,
+				}
+			}
+			tOut := prof.TimeoutSeconds
+			if tOut <= 0 || tOut > 4 {
+				tOut = 4
+			}
+			cfg := livedb.ConnectionConfig{
+				Engine:                 prof.Engine,
+				Server:                 prof.Server,
+				Port:                   prof.Port,
+				Database:               prof.Database,
+				AuthType:               prof.AuthType,
+				Username:               prof.Username,
+				Password:               prof.Password,
+				Encrypt:                prof.Encrypt,
+				TrustServerCertificate: prof.TrustServerCertificate,
+				ApplicationIntent:      prof.ApplicationIntent,
+				TimeoutSeconds:         tOut,
+				SSHTunnel:              tun,
+			}
+			start := time.Now()
+			st, tErr := client.TestConnection(a.ctx, cfg)
+			lat := time.Since(start).Milliseconds()
+			res := ConnectionPingResult{
+				ID:        prof.ID,
+				LatencyMs: lat,
+			}
+			if tErr != nil || st == nil || !st.Connected {
+				res.OK = false
+				if tErr != nil {
+					res.Error = tErr.Error()
+				} else if st != nil {
+					res.Error = st.ErrorMessage
+				} else {
+					res.Error = "connection failed"
+				}
+			} else {
+				res.OK = true
+				res.SshOK = st.SshTunneled
+			}
+			results[idx] = res
+		}(i, p)
+	}
+	wg.Wait()
+	return results, nil
+}
+
 
 // WindowsUserInfo contains logged-in Windows user details
 type WindowsUserInfo struct {
@@ -502,6 +945,11 @@ type WindowsUserInfo struct {
 func (a *App) GetPgRbacOverview() (*livedb.PgRbacOverview, error) {
 	client := livedb.GetClient()
 	return client.PgGetRbacOverview(a.ctx)
+}
+
+// SetPgRbacTargetDatabase switches the target database for Security & RBAC Studio queries and DDL execution.
+func (a *App) SetPgRbacTargetDatabase(dbName string) error {
+	return livedb.GetClient().SetPgRbacTargetDatabase(a.ctx, dbName)
 }
 
 // GetPgTablePrivilegesForRole returns table/view-level grants for a role.
@@ -602,6 +1050,12 @@ func (a *App) ExecutePgRbacScript(ddl string) error {
 	return client.PgExecuteRbacScript(a.ctx, ddl)
 }
 
+// ExecutePgRbacScriptWithMode runs a DDL script either locally or directly on the remote VPS via SSH ("remote_ssh").
+func (a *App) ExecutePgRbacScriptWithMode(ddl string, mode string) error {
+	client := livedb.GetClient()
+	return client.PgExecuteRbacScriptWithMode(a.ctx, ddl, mode)
+}
+
 // RunPgImpersonatedQuery runs a SQL query with SET ROLE applied (sandbox mode).
 func (a *App) RunPgImpersonatedQuery(roleName, query string) (*livedb.PgQueryResult, error) {
 	client := livedb.GetClient()
@@ -638,6 +1092,74 @@ func (a *App) requirePgBackupContext() (livedb.ConnectionConfig, livedb.Connecti
 	return cfg, status, customBinDir, 0, nil
 }
 
+type cachedPgCatalogEntry struct {
+	catalog   *pgbackup.BackupCatalog
+	fetchedAt time.Time
+}
+
+var (
+	pgToolchainCacheMu  sync.Mutex
+	pgToolchainCacheKey string
+	pgToolchainCached   pgbackup.ToolchainInfo
+
+	pgCatalogCacheMu sync.Mutex
+	pgCatalogCache   = map[string]cachedPgCatalogEntry{}
+)
+
+func (a *App) detectPgToolchainFast(database string, needCatalog bool) (livedb.ConnectionConfig, pgbackup.ToolchainInfo, *pgbackup.BackupCatalog, error) {
+	cfg, status, customBinDir, _, err := a.requirePgBackupContext()
+	if err != nil {
+		return cfg, pgbackup.ToolchainInfo{}, nil, err
+	}
+	dbName := strings.TrimSpace(database)
+	if dbName == "" {
+		dbName = strings.TrimSpace(cfg.Database)
+	}
+	if dbName == "" {
+		dbName = "postgres"
+	}
+
+	var catalog *pgbackup.BackupCatalog
+	cacheKey := fmt.Sprintf("%s:%d/%s", cfg.Server, cfg.Port, dbName)
+	pgCatalogCacheMu.Lock()
+	if entry, ok := pgCatalogCache[cacheKey]; ok && time.Since(entry.fetchedAt) < 60*time.Second {
+		catalog = entry.catalog
+	}
+	pgCatalogCacheMu.Unlock()
+
+	if needCatalog && catalog == nil {
+		if cat, cErr := pgbackup.FetchBackupCatalog(a.ctx, cfg, dbName); cErr == nil && cat != nil {
+			catalog = cat
+			pgCatalogCacheMu.Lock()
+			pgCatalogCache[cacheKey] = cachedPgCatalogEntry{catalog: cat, fetchedAt: time.Now()}
+			pgCatalogCacheMu.Unlock()
+		}
+	}
+
+	verNum := 0
+	verRaw := status.ServerVersion
+	if catalog != nil {
+		verNum = catalog.ServerVersionNum
+		if catalog.ServerVersion != "" {
+			verRaw = catalog.ServerVersion
+		}
+	}
+
+	tcKey := fmt.Sprintf("%s|%d|%s", customBinDir, verNum, verRaw)
+	pgToolchainCacheMu.Lock()
+	var tools pgbackup.ToolchainInfo
+	if pgToolchainCacheKey == tcKey {
+		tools = pgToolchainCached
+	} else {
+		tools = pgbackup.DetectToolchain(customBinDir, verNum, verRaw)
+		pgToolchainCacheKey = tcKey
+		pgToolchainCached = tools
+	}
+	pgToolchainCacheMu.Unlock()
+
+	return cfg, tools, catalog, nil
+}
+
 func (a *App) detectPgToolchainWithCatalog(database string) (livedb.ConnectionConfig, pgbackup.ToolchainInfo, *pgbackup.BackupCatalog, error) {
 	cfg, status, customBinDir, _, err := a.requirePgBackupContext()
 	if err != nil {
@@ -651,8 +1173,20 @@ func (a *App) detectPgToolchainWithCatalog(database string) (livedb.ConnectionCo
 		if catalog.ServerVersion != "" {
 			verRaw = catalog.ServerVersion
 		}
+		dbName := strings.TrimSpace(database)
+		if dbName == "" {
+			dbName = catalog.ActiveDatabase
+		}
+		cacheKey := fmt.Sprintf("%s:%d/%s", cfg.Server, cfg.Port, dbName)
+		pgCatalogCacheMu.Lock()
+		pgCatalogCache[cacheKey] = cachedPgCatalogEntry{catalog: catalog, fetchedAt: time.Now()}
+		pgCatalogCacheMu.Unlock()
 	}
 	tools := pgbackup.DetectToolchain(customBinDir, verNum, verRaw)
+	pgToolchainCacheMu.Lock()
+	pgToolchainCacheKey = fmt.Sprintf("%s|%d|%s", customBinDir, verNum, verRaw)
+	pgToolchainCached = tools
+	pgToolchainCacheMu.Unlock()
 	return cfg, tools, catalog, nil
 }
 
@@ -696,6 +1230,33 @@ func (a *App) GetPgBackupCatalog(database string) (*pgbackup.BackupCatalog, erro
 		return nil, err
 	}
 	return pgbackup.FetchBackupCatalog(a.ctx, cfg, database)
+}
+
+// GetPgSyncOverview inspects cluster & per-database physical/logical replication and live streams.
+func (a *App) GetPgSyncOverview(database string) (*pgbackup.PgSyncOverview, error) {
+	cfg, _, _, _, err := a.requirePgBackupContext()
+	if err != nil {
+		return nil, err
+	}
+	return pgbackup.FetchPgSyncOverview(a.ctx, cfg, database)
+}
+
+// ExecutePgSyncSQL executes replication/pub-sub DDL statements on the selected database.
+func (a *App) ExecutePgSyncSQL(database string, sqlText string) (string, error) {
+	cfg, _, _, _, err := a.requirePgBackupContext()
+	if err != nil {
+		return "", err
+	}
+	return pgbackup.ExecutePgSyncSQL(a.ctx, cfg, database, sqlText)
+}
+
+// ResetPgDbSyncToStandalone drops pubs/subs on the selected DB, drops replication slots, and resets wal_level to replica.
+func (a *App) ResetPgDbSyncToStandalone(database string, resetWalLevel bool) (string, error) {
+	cfg, _, _, _, err := a.requirePgBackupContext()
+	if err != nil {
+		return "", err
+	}
+	return pgbackup.ResetPgDbSyncToStandalone(a.ctx, cfg, database, resetWalLevel)
 }
 
 // PickPgBackupOutputPath opens a save-file or directory dialog for the chosen backup format.
@@ -811,13 +1372,26 @@ func estimateLogicalBackupBytes(catalog *pgbackup.BackupCatalog, req pgbackup.Lo
 
 // PreviewPgLogicalBackup builds the CLI preview for logical backups without running anything.
 func (a *App) PreviewPgLogicalBackup(req pgbackup.LogicalBackupRequest) (*pgbackup.BackupCommandPreview, error) {
-	cfg, tools, catalog, err := a.detectPgToolchainWithCatalog(req.Database)
+	cfg, tools, catalog, err := a.detectPgToolchainFast(req.Database, req.Mode == "multi_db")
 	if err != nil {
 		return nil, err
 	}
 	_, _, preview, bErr := pgbackup.BuildLogicalBackupPlan(cfg, tools, catalog, req)
 	if bErr != nil {
 		return &preview, bErr
+	}
+	if strings.EqualFold(strings.TrimSpace(req.ExecutionMode), "remote_ssh") || strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+		_, rHost, rPort, ok := livedb.GetClient().GetActiveSSHTunnelTarget()
+		if ok {
+			destLabel := req.OutputPath
+			if strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+				destLabel = req.OutputPath + " (on VPS)"
+			}
+			preview.DisplayCommand = fmt.Sprintf(
+				"# [Remote SSH Mode — Fast Local pg_dump on VPS %s:%s]\n# 1. Run pg_dump/pg_dumpall locally on VPS (zero tunnel round-trips)\n# 2. Write backup -> %s\n\n%s",
+				rHost, rPort, destLabel, preview.DisplayCommand,
+			)
+		}
 	}
 	return &preview, nil
 }
@@ -830,6 +1404,15 @@ func (a *App) StartPgLogicalBackup(req pgbackup.LogicalBackupRequest) (string, e
 	cfg, tools, catalog, err := a.detectPgToolchainWithCatalog(req.Database)
 	if err != nil {
 		return "", err
+	}
+	onLog, onStatus, onProgress := a.emitBackupEvents()
+	estBytes := estimateLogicalBackupBytes(catalog, req)
+	if strings.EqualFold(strings.TrimSpace(req.ExecutionMode), "remote_ssh") || strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+		sshClient, rHost, rPort, ok := livedb.GetClient().GetActiveSSHTunnelTarget()
+		if !ok {
+			return "", fmt.Errorf("Execute on Remote via SSH / Remote VPS Path requires an active SSH-tunneled connection")
+		}
+		return pgbackup.StartRemoteSSHLogicalBackup(a.ctx, sshClient, rHost, rPort, cfg, req, estBytes, onLog, onStatus, onProgress)
 	}
 	var tempFiles []string
 	filterPath := ""
@@ -866,12 +1449,10 @@ func (a *App) StartPgLogicalBackup(req pgbackup.LogicalBackupRequest) (string, e
 		OutputPath:     req.OutputPath,
 		CommandPreview: preview.DisplayCommand,
 	}
-	onLog, onStatus, onProgress := a.emitBackupEvents()
 	manifestDir := ""
 	if manifest != nil {
 		manifestDir = req.OutputPath
 	}
-	estBytes := estimateLogicalBackupBytes(catalog, req)
 	return pgbackup.GetRunner().StartWithProgress(
 		a.ctx, jobMeta, cmds, pgbackup.BuildChildEnv(cfg), manifest, manifestDir, tempFiles,
 		estBytes, req.GenerateChecksum, onLog, onStatus, onProgress,
@@ -880,13 +1461,22 @@ func (a *App) StartPgLogicalBackup(req pgbackup.LogicalBackupRequest) (string, e
 
 // PreviewPgPhysicalBackup builds the CLI preview for pg_basebackup / pg_combinebackup / pg_verifybackup.
 func (a *App) PreviewPgPhysicalBackup(req pgbackup.PhysicalBackupRequest) (*pgbackup.BackupCommandPreview, error) {
-	cfg, tools, _, err := a.detectPgToolchainWithCatalog("")
+	cfg, tools, _, err := a.detectPgToolchainFast("", false)
 	if err != nil {
 		return nil, err
 	}
 	_, preview, bErr := pgbackup.BuildPhysicalBackupPlan(cfg, tools, req)
 	if bErr != nil {
 		return &preview, bErr
+	}
+	if strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+		_, rHost, rPort, ok := livedb.GetClient().GetActiveSSHTunnelTarget()
+		if ok {
+			preview.DisplayCommand = fmt.Sprintf(
+				"# [Remote VPS Path — Direct Physical Execution on %s:%s]\n\n%s",
+				rHost, rPort, preview.DisplayCommand,
+			)
+		}
 	}
 	return &preview, nil
 }
@@ -899,6 +1489,18 @@ func (a *App) StartPgPhysicalBackup(req pgbackup.PhysicalBackupRequest) (string,
 	}
 	if strings.TrimSpace(targetOut) == "" {
 		return "", fmt.Errorf("please select a target directory before starting")
+	}
+	if strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+		cfg, _, _, _, err := a.requirePgBackupContext()
+		if err != nil {
+			return "", err
+		}
+		sshClient, rHost, rPort, ok := livedb.GetClient().GetActiveSSHTunnelTarget()
+		if !ok {
+			return "", fmt.Errorf("Remote VPS path requires an active SSH-tunneled connection")
+		}
+		onLog, onStatus, onProgress := a.emitBackupEvents()
+		return pgbackup.StartRemoteSSHPhysicalBackup(a.ctx, sshClient, rHost, rPort, cfg, req, onLog, onStatus, onProgress)
 	}
 	cfg, tools, catalog, err := a.detectPgToolchainWithCatalog("")
 	if err != nil {
@@ -946,6 +1548,146 @@ func (a *App) InspectPgBackupTOC(sourcePath string) ([]pgbackup.TocEntry, error)
 	return pgbackup.InspectArchiveTOC(a.ctx, tools, sourcePath)
 }
 
+// ComparePgBackupTOCs compares two pg_dump archives and returns added/removed objects.
+func (a *App) ComparePgBackupTOCs(pathA, pathB string) (*pgbackup.TocDiffResult, error) {
+	_, tools, _, err := a.detectPgToolchainWithCatalog("")
+	if err != nil {
+		return nil, err
+	}
+	return pgbackup.CompareBackupTOCs(a.ctx, tools, pathA, pathB)
+}
+
+// RunPgTestRestoreSandbox restores a backup into a temporary scratch DB, verifies tables/rows, and drops it.
+func (a *App) RunPgTestRestoreSandbox(sourcePath string) (*pgbackup.TestRestoreResult, error) {
+	cfg, tools, _, err := a.detectPgToolchainWithCatalog("")
+	if err != nil {
+		return nil, err
+	}
+	return pgbackup.RunTestRestoreSandbox(a.ctx, cfg, tools, sourcePath)
+}
+
+// VerifyPgBackupFiles verifies one or multiple backup files/directories (like SQL Server RESTORE VERIFYONLY).
+func (a *App) VerifyPgBackupFiles(paths []string) ([]pgbackup.BackupVerifyItemResult, error) {
+	_, tools, _, err := a.detectPgToolchainWithCatalog("")
+	if err != nil {
+		return nil, err
+	}
+	return pgbackup.VerifyBackupFiles(a.ctx, tools, paths), nil
+}
+
+// EncryptPgBackupFile encrypts a backup file with AES-256-GCM.
+func (a *App) EncryptPgBackupFile(srcPath, passphrase string) (string, error) {
+	return pgbackup.EncryptBackupFileAES256(srcPath, passphrase)
+}
+
+// DecryptPgBackupFile decrypts an AES-256-GCM .enc backup file.
+func (a *App) DecryptPgBackupFile(encPath, passphrase string) (string, error) {
+	return pgbackup.DecryptBackupFileAES256(encPath, passphrase)
+}
+
+// CompressPgBackupParallel compresses a plain/tar backup file using zstd -T0, pigz, or builtin gzip.
+func (a *App) CompressPgBackupParallel(srcPath, method string) (string, error) {
+	outPath, toolUsed, err := pgbackup.CompressBackupParallel(a.ctx, srcPath, method)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s (via %s)", outPath, toolUsed), nil
+}
+
+// SyncPgBackupOffsite uploads/copies a backup to s3://, scp remote, or NAS/local path.
+func (a *App) SyncPgBackupOffsite(srcPath, targetUri string) (string, error) {
+	return pgbackup.SyncBackupOffsite(a.ctx, srcPath, targetUri)
+}
+
+func (a *App) ensureBackupSchedulerStarted() {
+	pgbackup.GetScheduler().StartLoop(a.ctx, func() (livedb.ConnectionConfig, pgbackup.ToolchainInfo, error) {
+		cfg, tools, _, err := a.detectPgToolchainWithCatalog("")
+		return cfg, tools, err
+	})
+}
+
+// ListPgBackupSchedules returns all configured in-app backup schedules.
+func (a *App) ListPgBackupSchedules() []pgbackup.BackupScheduleRule {
+	a.ensureBackupSchedulerStarted()
+	return pgbackup.GetScheduler().List()
+}
+
+// SavePgBackupSchedule creates or updates an in-app backup schedule.
+func (a *App) SavePgBackupSchedule(rule pgbackup.BackupScheduleRule) pgbackup.BackupScheduleRule {
+	a.ensureBackupSchedulerStarted()
+	return pgbackup.GetScheduler().Save(rule)
+}
+
+// DeletePgBackupSchedule deletes an in-app backup schedule.
+func (a *App) DeletePgBackupSchedule(id string) {
+	pgbackup.GetScheduler().Delete(id)
+}
+
+// RunPgBackupScheduleNow executes a saved backup schedule immediately.
+func (a *App) RunPgBackupScheduleNow(id string) (string, error) {
+	cfg, tools, _, err := a.detectPgToolchainWithCatalog("")
+	if err != nil {
+		return "", err
+	}
+	return pgbackup.GetScheduler().ExecuteRule(a.ctx, cfg, tools, id)
+}
+
+// TogglePgBackupSchedule pauses or resumes an in-app backup schedule.
+func (a *App) TogglePgBackupSchedule(id string) *pgbackup.BackupScheduleRule {
+	return pgbackup.GetScheduler().Toggle(id)
+}
+
+// CheckPgBackupPreflight inspects active ACCESS EXCLUSIVE locks and long-running queries.
+func (a *App) CheckPgBackupPreflight(database string) (*pgbackup.PreflightReport, error) {
+	cfg, _, _, _, err := a.requirePgBackupContext()
+	if err != nil {
+		return nil, err
+	}
+	return pgbackup.CheckPgBackupPreflight(a.ctx, cfg, database)
+}
+
+// ScanPgBackupDirectory lists backup files and directories in a storage folder.
+func (a *App) ScanPgBackupDirectory(dirPath string) ([]pgbackup.BackupFileEntry, error) {
+	return pgbackup.ScanBackupDirectory(dirPath)
+}
+
+// DeletePgBackupFile removes a backup file or directory (plus its .sha256 sidecar if present).
+func (a *App) DeletePgBackupFile(targetPath string) error {
+	clean := filepath.Clean(strings.TrimSpace(targetPath))
+	if clean == "" || clean == "." || clean == "/" {
+		return fmt.Errorf("invalid target path")
+	}
+	_ = os.Remove(clean + ".sha256")
+	return os.RemoveAll(clean)
+}
+
+// SendPgBackupWebhook sends a test or completion notification to a Slack/Discord/HTTP webhook.
+func (a *App) SendPgBackupWebhook(webhookURL, title, details string) error {
+	return pgbackup.SendBackupWebhook(a.ctx, webhookURL, title, details)
+}
+
+// ExportPgBackupAuditReport saves a compliance audit report (Markdown or JSON) of backup jobs.
+func (a *App) ExportPgBackupAuditReport(format, content string) (string, error) {
+	ext := "md"
+	display := "Markdown Audit Report (*.md)"
+	if strings.ToLower(strings.TrimSpace(format)) == "json" {
+		ext = "json"
+		display = "JSON Audit Report (*.json)"
+	}
+	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Export Backup Audit Report",
+		DefaultFilename: fmt.Sprintf("planiq_backup_audit_%s.%s", time.Now().Format("20060102"), ext),
+		Filters:         []runtime.FileFilter{{DisplayName: display, Pattern: "*." + ext}},
+	})
+	if err != nil || p == "" {
+		return p, err
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
 // InspectPgMultiDbManifest parses planiq-backup-manifest.json from a multi-DB backup directory.
 func (a *App) InspectPgMultiDbManifest(sourcePath string) (*pgbackup.MultiDbManifest, error) {
 	if _, _, _, _, err := a.requirePgBackupContext(); err != nil {
@@ -957,13 +1699,36 @@ func (a *App) InspectPgMultiDbManifest(sourcePath string) (*pgbackup.MultiDbMani
 
 // PreviewPgRestore builds the CLI preview for pg_restore, psql, or multi-DB restore.
 func (a *App) PreviewPgRestore(req pgbackup.RestoreRequest) (*pgbackup.BackupCommandPreview, error) {
-	cfg, tools, _, err := a.detectPgToolchainWithCatalog("")
+	cfg, tools, _, err := a.detectPgToolchainFast("", false)
 	if err != nil {
 		return nil, err
 	}
 	_, preview, bErr := pgbackup.BuildRestorePlan(cfg, tools, req, "")
 	if bErr != nil {
 		return &preview, bErr
+	}
+	if strings.EqualFold(strings.TrimSpace(req.ExecutionMode), "remote_ssh") || strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+		_, rHost, rPort, ok := livedb.GetClient().GetActiveSSHTunnelTarget()
+		if ok {
+			step1 := fmt.Sprintf("# 1. Gzip & stream %s -> /tmp/ on VPS", filepath.Base(req.SourcePath))
+			if strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+				step1 = fmt.Sprintf("# 1. Read backup directly from VPS path: %s", req.SourcePath)
+			}
+			preview.DisplayCommand = fmt.Sprintf(
+				"# [Remote SSH Mode — Fast Local Execution on VPS %s:%s]\n%s\n# 2. Run %s locally on VPS (zero network round-trips)\n\n%s",
+				rHost, rPort, step1,
+				func() string {
+					if req.SourceKind == "plain_sql" {
+						return "psql"
+					}
+					if req.SourceKind == "multi_db_manifest" {
+						return "psql / pg_restore (batch)"
+					}
+					return "pg_restore"
+				}(),
+				preview.DisplayCommand,
+			)
+		}
 	}
 	return &preview, nil
 }
@@ -976,6 +1741,14 @@ func (a *App) StartPgRestore(req pgbackup.RestoreRequest) (string, error) {
 	cfg, tools, _, err := a.detectPgToolchainWithCatalog("")
 	if err != nil {
 		return "", err
+	}
+	onLog, onStatus, onProgress := a.emitBackupEvents()
+	if strings.EqualFold(strings.TrimSpace(req.ExecutionMode), "remote_ssh") || strings.EqualFold(strings.TrimSpace(req.PathLocation), "remote_vps") {
+		sshClient, rHost, rPort, ok := livedb.GetClient().GetActiveSSHTunnelTarget()
+		if !ok {
+			return "", fmt.Errorf("Execute on Remote via SSH / Remote VPS Path requires an active SSH-tunneled connection")
+		}
+		return pgbackup.StartRemoteSSHRestore(a.ctx, sshClient, rHost, rPort, cfg, req, onLog, onStatus, onProgress)
 	}
 	var tempFiles []string
 	listFile := ""
@@ -1002,6 +1775,28 @@ func (a *App) StartPgRestore(req pgbackup.RestoreRequest) (string, error) {
 	if req.SourceKind == "multi_db_manifest" {
 		targetDB = fmt.Sprintf("%d databases", len(req.SelectedDatabases))
 	}
+	if req.SafetySnapshotBeforeRestore && req.SourceKind != "multi_db_manifest" && strings.TrimSpace(targetDB) != "" {
+		if homeDir, hErr := os.UserHomeDir(); hErr == nil {
+			snapDir := filepath.Join(homeDir, "PlanIQ_SafetySnapshots")
+			_ = os.MkdirAll(snapDir, 0755)
+			snapPath := filepath.Join(snapDir, fmt.Sprintf("%s_pre_restore_%s.dump", targetDB, time.Now().Format("20060102_150405")))
+			dumpBin := "pg_dump"
+			if t, ok := tools.Tools["pg_dump"]; ok && t.Available && t.Path != "" {
+				dumpBin = t.Path
+			}
+			snapArgs := []string{"-h", cfg.Server, "-p", fmt.Sprintf("%d", cfg.Port)}
+			if strings.TrimSpace(cfg.Username) != "" {
+				snapArgs = append(snapArgs, "-U", cfg.Username)
+			}
+			snapArgs = append(snapArgs, "-Fc", "-f", snapPath, targetDB)
+			cmds = append([]pgbackup.PlannedCommand{{
+				StepLabel: "Safety Snapshot (pg_dump)",
+				Binary:    dumpBin,
+				Args:      snapArgs,
+				Output:    snapPath,
+			}}, cmds...)
+		}
+	}
 	jobMeta := configdb.PgBackupJobRecord{
 		Engine:         "postgresql",
 		Server:         cfg.Server,
@@ -1012,7 +1807,6 @@ func (a *App) StartPgRestore(req pgbackup.RestoreRequest) (string, error) {
 		OutputPath:     req.SourcePath,
 		CommandPreview: preview.DisplayCommand,
 	}
-	onLog, onStatus, onProgress := a.emitBackupEvents()
 	restoreEnv := pgbackup.BuildRestoreChildEnv(cfg, req.BoostRestore, req.BoostMem)
 	return pgbackup.GetRunner().StartWithProgress(
 		a.ctx, jobMeta, cmds, restoreEnv, nil, "", tempFiles, 0, false, onLog, onStatus, onProgress,
@@ -1188,8 +1982,9 @@ func (a *App) StartPgDirectClone(req pgbackup.DirectCloneRequest) (string, error
 		CommandPreview: preview.DisplayCommand,
 	}
 	onLog, onStatus, _ := a.emitBackupEvents()
+	preCmds := pgbackup.BuildDirectClonePreCreateCmds(dstCfg, tools, req)
 	return pgbackup.GetRunner().StartPipeClone(
-		a.ctx, jobMeta, dumpCmd, pgbackup.BuildChildEnv(srcCfg), restoreCmd,
+		a.ctx, jobMeta, preCmds, dumpCmd, pgbackup.BuildChildEnv(srcCfg), restoreCmd,
 		pgbackup.BuildRestoreChildEnv(dstCfg, true, "512MB"), analyzeCmd, onLog, onStatus,
 	)
 }

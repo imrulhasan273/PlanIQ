@@ -19,15 +19,19 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { DBConnectionProfile, ConnectionStatus, WindowsUserInfo } from '../types/livedb';
+import { SSHTunnelForm } from './SSHTunnelForm';
+import { formatServerBadgeName } from './Navbar';
 import {
   GetSavedDBConnections,
   SaveDBConnection,
   DeleteDBConnection,
   SetDefaultDBConnection,
   TestDBConnection,
+  TestAllDBConnections,
   ConnectLiveDB,
   DisconnectLiveDB
 } from '../../wailsjs/go/main/App';
+import { main } from '../../wailsjs/go/models';
 
 interface ConnectionsTabProps {
   liveStatus: ConnectionStatus | null;
@@ -86,6 +90,8 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isTesting, setIsTesting] = useState<boolean>(false);
+  const [isTestingAll, setIsTestingAll] = useState<boolean>(false);
+  const [pingResults, setPingResults] = useState<Record<string, main.ConnectionPingResult>>({});
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
 
   const [testResult, setTestResult] = useState<{
@@ -349,6 +355,8 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
         timeoutSeconds: Number(formData.timeoutSeconds) || 4,
         allowRbacWrite: Boolean(formData.allowRbacWrite),
         allowBackupRestore: Boolean(formData.allowBackupRestore),
+        environment: formData.environment || '',
+        sshTunnel: formData.sshTunnel,
       };
 
       let res: ConnectionStatus;
@@ -400,6 +408,8 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
         timeoutSeconds: Number(p.timeoutSeconds) || 4,
         allowRbacWrite: Boolean(p.allowRbacWrite),
         allowBackupRestore: Boolean(p.allowBackupRestore),
+        environment: p.environment || '',
+        sshTunnel: p.sshTunnel,
       } as any);
 
       if (status && status.connected) {
@@ -424,6 +434,27 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       }
     } catch (err: any) {
       showBanner('error', `Disconnect failed: ${err?.message || err}`);
+    }
+  };
+
+  const handleTestAll = async () => {
+    setIsTestingAll(true);
+    try {
+      const list = await TestAllDBConnections();
+      const map: Record<string, main.ConnectionPingResult> = {};
+      for (const r of list || []) {
+        map[r.id] = r;
+      }
+      setPingResults(map);
+      const okCount = (list || []).filter((r) => r.ok).length;
+      showBanner(
+        okCount === (list || []).length ? 'success' : 'error',
+        `Reachability check: ${okCount}/${(list || []).length} profiles reachable.`,
+      );
+    } catch (err: any) {
+      showBanner('error', `Test All failed: ${err?.message || err}`);
+    } finally {
+      setIsTestingAll(false);
     }
   };
 
@@ -474,7 +505,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
               <div className="conn-active-details">
                 <span className="conn-active-label">ACTIVE</span>
                 <span className="conn-active-server">
-                  {liveStatus.serverName.split('.')[0]} ({liveStatus.databaseName})
+                  {formatServerBadgeName(liveStatus.serverName)} ({liveStatus.databaseName})
                 </span>
               </div>
               <button
@@ -550,7 +581,18 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
             </div>
             <button
               type="button"
-              className="btn btn-secondary btn-sm btn-icon"
+              className={`btn btn-secondary btn-sm ${isTestingAll ? 'btn-reloading' : ''}`}
+              onClick={handleTestAll}
+              disabled={isTestingAll || filteredProfiles.length === 0}
+              title="Ping all saved profiles and measure latency"
+              style={{ padding: '4px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+            >
+              <Activity size={12} className={isTestingAll ? 'spin' : ''} />
+              <span>{isTestingAll ? 'Pinging...' : 'Test All'}</span>
+            </button>
+            <button
+              type="button"
+              className={`btn btn-secondary btn-sm btn-icon ${isLoading ? 'btn-reloading' : ''}`}
               onClick={() => loadProfiles()}
               title="Refresh saved profiles from SQLite"
             >
@@ -627,6 +669,67 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                         <span className={`conn-auth-badge auth-${p.authType}`}>
                           {p.authType === 'windows' ? (isPg ? 'Peer' : 'Win') : 'SQL'}
                         </span>
+                        {p.environment && (
+                          <span
+                            className="conn-auth-badge"
+                            style={{
+                              background:
+                                p.environment === 'prod'
+                                  ? 'rgba(244, 63, 94, 0.16)'
+                                  : p.environment === 'stg' || p.environment === 'staging'
+                                    ? 'rgba(245, 158, 11, 0.16)'
+                                    : p.environment === 'qa'
+                                      ? 'rgba(168, 85, 247, 0.16)'
+                                      : 'rgba(16, 185, 129, 0.16)',
+                              color:
+                                p.environment === 'prod'
+                                  ? '#f43f5e'
+                                  : p.environment === 'stg' || p.environment === 'staging'
+                                    ? '#d97706'
+                                    : p.environment === 'qa'
+                                      ? '#a855f7'
+                                      : '#10b981',
+                              borderColor:
+                                p.environment === 'prod'
+                                  ? 'rgba(244, 63, 94, 0.4)'
+                                  : p.environment === 'stg' || p.environment === 'staging'
+                                    ? 'rgba(245, 158, 11, 0.4)'
+                                    : p.environment === 'qa'
+                                      ? 'rgba(168, 85, 247, 0.4)'
+                                      : 'rgba(16, 185, 129, 0.4)',
+                            }}
+                          >
+                            {p.environment === 'staging' ? 'STG' : p.environment.toUpperCase()}
+                          </span>
+                        )}
+                        {p.sshTunnel?.enabled && (
+                          <span
+                            className="conn-auth-badge"
+                            style={{
+                              background: 'rgba(6, 182, 212, 0.15)',
+                              color: '#67e8f9',
+                              borderColor: 'rgba(6, 182, 212, 0.35)',
+                            }}
+                            title={`SSH Tunnel via ${p.sshTunnel.host}:${p.sshTunnel.port || 22}`}
+                          >
+                            SSH
+                          </span>
+                        )}
+                        {pingResults[p.id] && (
+                          <span
+                            className="conn-auth-badge"
+                            style={{
+                              background: pingResults[p.id].ok ? 'rgba(16, 185, 129, 0.16)' : 'rgba(244, 63, 94, 0.16)',
+                              color: pingResults[p.id].ok ? '#34d399' : '#fda4af',
+                              borderColor: pingResults[p.id].ok ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)',
+                            }}
+                            title={pingResults[p.id].ok ? `Connected in ${pingResults[p.id].latencyMs}ms` : pingResults[p.id].error}
+                          >
+                            {pingResults[p.id].ok
+                              ? `${pingResults[p.id].latencyMs}ms${pingResults[p.id].sshOk ? ' · SSH OK' : ''}`
+                              : 'Unreachable'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="conn-card-quick-actions" onClick={(e) => e.stopPropagation()}>
@@ -772,6 +875,21 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                     placeholder={isPg ? 'e.g., PostgreSQL Production (pg-prod-01)' : 'e.g., Production SQL Server (sql-prod-01)'}
                     className="conn-input"
                   />
+                </div>
+
+                <div className="conn-input-group" style={{ width: '115px', flexShrink: 0 }}>
+                  <label>Environment</label>
+                  <select
+                    value={formData.environment || ''}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, environment: e.target.value }))}
+                    className="conn-select"
+                  >
+                    <option value="">None</option>
+                    <option value="prod">PROD</option>
+                    <option value="stg">STG</option>
+                    <option value="dev">DEV</option>
+                    <option value="qa">QA</option>
+                  </select>
                 </div>
 
                 <div className="conn-input-group flex-2">
@@ -1014,6 +1132,15 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* SECTION 3.5: SSH Tunnel (Bastion) */}
+            <SSHTunnelForm
+              value={formData.sshTunnel}
+              onChange={(sshTunnel) => setFormData((prev) => ({ ...prev, sshTunnel }))}
+              dbHost={formData.server}
+              dbPort={Number(formData.port) || (isPg ? 5432 : 1433)}
+              dbEngine={activeEngine}
+            />
 
             {/* SECTION 4: Interactive Test Diagnostics Box */}
             {testResult && (

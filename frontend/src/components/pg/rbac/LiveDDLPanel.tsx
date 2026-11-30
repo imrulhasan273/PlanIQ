@@ -19,10 +19,12 @@ import { ApplyDDLModal } from './modals/ApplyDDLModal';
 interface LiveDDLPanelProps {
   ops: DDLOperation[];
   roleName?: string;
+  targetDatabase?: string;
   allowRbacWrite?: boolean;
+  sshTunneled?: boolean;
   onRemoveOp: (index: number) => void;
   onClearOps: () => void;
-  onApply: (ddl: string) => Promise<void>;
+  onApply: (ddl: string, mode?: 'local' | 'remote_ssh') => Promise<void>;
 }
 
 interface ExecutionResult {
@@ -57,14 +59,15 @@ function formatObjectIdent(objectType: string, objectName: string): string {
   return `${q(schema)}.${q(rest)}`;
 }
 
-function generateDDL(ops: DDLOperation[]): string {
+function generateDDL(ops: DDLOperation[], targetDatabase?: string): string {
   if (ops.length === 0) return '';
 
   const header = [
     '-- ============================================================',
     '-- PlanIQ Security & RBAC Studio — Generated DDL',
+    `-- Target Database: ${targetDatabase || '(current session database)'}`,
     `-- Generated: ${new Date().toISOString()}`,
-    '-- ⚠ REVIEW BEFORE APPLYING — always test in dev first',
+    '-- ⚠ REVIEW BEFORE APPLYING — verify target database above',
     '-- ============================================================',
     '',
   ].join('\n');
@@ -128,6 +131,8 @@ function generateDDL(ops: DDLOperation[]): string {
         return `GRANT ${q(op.parentRole)} TO ${q(op.memberRole)}${op.withAdminOption ? ' WITH ADMIN OPTION' : ''};`;
       case 'REVOKE_ROLE':
         return `REVOKE ${q(op.parentRole)} FROM ${q(op.memberRole)};`;
+      case 'ALTER_OWNER':
+        return `ALTER ${op.objectType} ${formatObjectIdent(op.objectType, op.objectName)} OWNER TO ${q(op.newOwner)};`;
       case 'RAW_SQL': {
         const trimmed = op.sql.trim();
         return trimmed.endsWith(';') ? trimmed : `${trimmed};`;
@@ -149,7 +154,9 @@ function q(name: string): string {
 export const LiveDDLPanel: React.FC<LiveDDLPanelProps> = ({
   ops,
   roleName,
+  targetDatabase,
   allowRbacWrite = false,
+  sshTunneled = false,
   onRemoveOp,
   onClearOps,
   onApply,
@@ -159,13 +166,20 @@ export const LiveDDLPanel: React.FC<LiveDDLPanelProps> = ({
   const [showOps, setShowOps] = useState(false);
   const [lastResult, setLastResult] = useState<ExecutionResult | null>(null);
   const [showExecutedSql, setShowExecutedSql] = useState(false);
+  const [execMode, setExecMode] = useState<'local' | 'remote_ssh'>('local');
+
+  useEffect(() => {
+    if (!sshTunneled && execMode !== 'local') {
+      setExecMode('local');
+    }
+  }, [sshTunneled, execMode]);
 
   useEffect(() => {
     setLastResult(null);
     setShowExecutedSql(false);
   }, [roleName]);
 
-  const ddl = useMemo(() => generateDDL(ops), [ops]);
+  const ddl = useMemo(() => generateDDL(ops, targetDatabase), [ops, targetDatabase]);
 
   const handleCopy = () => {
     if (ddl && navigator?.clipboard?.writeText) {
@@ -186,10 +200,27 @@ export const LiveDDLPanel: React.FC<LiveDDLPanelProps> = ({
         {roleName && (
           <span
             className="rbac-stat-pill rbac-mono"
-            style={{ color: 'var(--accent-cyan)', borderColor: 'var(--border-subtle)', maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            style={{ color: 'var(--accent-cyan)', borderColor: 'var(--border-subtle)', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
             title={roleName}
           >
             {roleName}
+          </span>
+        )}
+        {targetDatabase && (
+          <span
+            className="rbac-stat-pill rbac-mono"
+            style={{
+              color: '#34d399',
+              borderColor: 'rgba(16, 185, 129, 0.4)',
+              background: 'rgba(16, 185, 129, 0.1)',
+              maxWidth: 130,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+            title={`Target Database: ${targetDatabase}`}
+          >
+            DB: {targetDatabase}
           </span>
         )}
         <div style={{ flex: 1 }} />
@@ -345,6 +376,59 @@ export const LiveDDLPanel: React.FC<LiveDDLPanelProps> = ({
       )}
 
       {/* Warning */}
+      {sshTunneled && (
+        <div
+          style={{
+            padding: '7px 12px',
+            borderTop: '1px solid var(--border-subtle)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            background: 'rgba(15, 23, 42, 0.45)',
+          }}
+        >
+          <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Run Mode
+          </span>
+          <div style={{ display: 'inline-flex', borderRadius: 6, overflow: 'hidden', border: '1px solid var(--border-subtle)' }}>
+            <button
+              type="button"
+              onClick={() => setExecMode('local')}
+              style={{
+                padding: '3px 8px',
+                fontSize: 10.5,
+                fontWeight: 600,
+                border: 'none',
+                cursor: 'pointer',
+                background: execMode === 'local' ? 'var(--accent-blue)' : 'transparent',
+                color: execMode === 'local' ? '#fff' : 'var(--text-muted)',
+              }}
+              title="Execute batched DDL from your local Mac over the SSH tunnel"
+            >
+              Local (Tunnel)
+            </button>
+            <button
+              type="button"
+              onClick={() => setExecMode('remote_ssh')}
+              style={{
+                padding: '3px 8px',
+                fontSize: 10.5,
+                fontWeight: 600,
+                border: 'none',
+                borderLeft: '1px solid var(--border-subtle)',
+                cursor: 'pointer',
+                background: execMode === 'remote_ssh' ? '#10b981' : 'transparent',
+                color: execMode === 'remote_ssh' ? '#042f2e' : 'var(--text-muted)',
+              }}
+              title="Execute DDL directly on the remote VPS via SSH psql"
+            >
+              Direct VPS (SSH)
+            </button>
+          </div>
+        </div>
+      )}
+
       {ops.length > 0 && !allowRbacWrite && (
         <div className="rbac-ddl-warning">
           <AlertTriangle size={13} style={{ marginTop: 1, flexShrink: 0 }} />
@@ -387,19 +471,23 @@ export const LiveDDLPanel: React.FC<LiveDDLPanelProps> = ({
         <ApplyDDLModal
           ddl={ddl}
           opCount={ops.length}
+          targetDatabase={targetDatabase}
+          execMode={sshTunneled ? execMode : 'local'}
+          sshTunneled={sshTunneled}
           onCancel={() => setShowModal(false)}
           onConfirm={async () => {
             const count = ops.length;
             const executedSql = ddl;
             const start = performance.now();
+            const activeMode = sshTunneled ? execMode : 'local';
             try {
-              await onApply(executedSql);
+              await onApply(executedSql, activeMode);
               setLastResult({
                 status: 'success',
                 statementCount: count,
                 durationMs: Math.max(1, Math.round(performance.now() - start)),
                 timestamp: new Date().toLocaleTimeString(),
-                message: `Committed ${count} statement${count !== 1 ? 's' : ''} inside a read-write transaction.`,
+                message: `Committed ${count} statement${count !== 1 ? 's' : ''} (${activeMode === 'remote_ssh' ? 'Direct VPS via SSH psql' : 'Local batched tx'}).`,
                 sql: executedSql,
               });
               setShowExecutedSql(false);

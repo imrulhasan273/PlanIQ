@@ -354,6 +354,7 @@ func (r *Runner) StartWithProgress(
 func (r *Runner) StartPipeClone(
 	parentCtx context.Context,
 	jobMeta configdb.PgBackupJobRecord,
+	preCmds []PlannedCommand,
 	dumpCmd PlannedCommand,
 	srcEnv []string,
 	restoreCmd PlannedCommand,
@@ -412,54 +413,93 @@ func (r *Runner) StartPipeClone(
 		}
 
 		emitLog("info", "Starting Zero-Disk Direct Clone stream...")
-		emitLog("info", "$ "+FormatCommandForDisplay(dumpCmd.Binary, dumpCmd.Args)+" | "+FormatCommandForDisplay(restoreCmd.Binary, restoreCmd.Args))
-
-		c1 := exec.CommandContext(jobCtx, dumpCmd.Binary, dumpCmd.Args...)
-		c1.Env = srcEnv
-		c2 := exec.CommandContext(jobCtx, restoreCmd.Binary, restoreCmd.Args...)
-		c2.Env = dstEnv
 
 		var finalErr error
 		exitCode := 0
 
-		pipeReader, err := c1.StdoutPipe()
-		if err != nil {
-			finalErr = err
-		} else {
-			c2.Stdin = pipeReader
-			dErrPipe, err2 := c1.StderrPipe()
-			rOutPipe, err3 := c2.StdoutPipe()
-			rErrPipe, err4 := c2.StderrPipe()
-			if err2 != nil || err3 != nil || err4 != nil {
-				finalErr = fmt.Errorf("failed to attach stream pipes")
-			} else if err := c2.Start(); err != nil {
-				finalErr = err
-			} else if err := c1.Start(); err != nil {
-				_ = c2.Process.Kill()
+		for _, pc := range preCmds {
+			emitLog("info", "$ "+FormatCommandForDisplay(pc.Binary, pc.Args))
+			pCmd := exec.CommandContext(jobCtx, pc.Binary, pc.Args...)
+			pCmd.Env = dstEnv
+			if out, pErr := pCmd.CombinedOutput(); pErr != nil {
+				outStr := strings.TrimSpace(string(out))
+				if strings.Contains(strings.ToLower(outStr), "already exists") {
+					emitLog("info", outStr+" (continuing with existing target database)")
+				} else {
+					finalErr = fmt.Errorf("%s failed: %w (%s)", pc.StepLabel, pErr, outStr)
+					exitCode = 1
+					break
+				}
+			} else if strings.TrimSpace(string(out)) != "" {
+				emitLog("info", strings.TrimSpace(string(out)))
+			}
+		}
+
+		if finalErr == nil {
+			emitLog("info", "$ "+FormatCommandForDisplay(dumpCmd.Binary, dumpCmd.Args)+" | "+FormatCommandForDisplay(restoreCmd.Binary, restoreCmd.Args))
+
+			c1 := exec.CommandContext(jobCtx, dumpCmd.Binary, dumpCmd.Args...)
+			c1.Env = srcEnv
+			c2 := exec.CommandContext(jobCtx, restoreCmd.Binary, restoreCmd.Args...)
+			c2.Env = dstEnv
+
+			pipeReader, err := c1.StdoutPipe()
+			if err != nil {
 				finalErr = err
 			} else {
-				var wg sync.WaitGroup
-				scan := func(stream, prefix string, p io.ReadCloser) {
-					defer wg.Done()
-					sc := bufio.NewScanner(p)
-					for sc.Scan() {
-						emitLog(stream, prefix+sc.Text())
-					}
-				}
-				wg.Add(3)
-				go scan("stderr", "[dump] ", dErrPipe)
-				go scan("stdout", "[restore] ", rOutPipe)
-				go scan("stderr", "[restore] ", rErrPipe)
-				wg.Wait()
+				c2.Stdin = pipeReader
+				dErrPipe, err2 := c1.StderrPipe()
+				rOutPipe, err3 := c2.StdoutPipe()
+				rErrPipe, err4 := c2.StderrPipe()
+				if err2 != nil || err3 != nil || err4 != nil {
+					finalErr = fmt.Errorf("failed to attach stream pipes")
+				} else if err := c2.Start(); err != nil {
+					finalErr = err
+				} else if err := c1.Start(); err != nil {
+					_ = c2.Process.Kill()
+					finalErr = err
+				} else {
+					var muErr sync.Mutex
+					sawTxTimeoutErr := false
+					otherRestoreErrs := 0
 
-				wErr1 := c1.Wait()
-				wErr2 := c2.Wait()
-				if wErr1 != nil {
-					finalErr = fmt.Errorf("source pg_dump failed: %w", wErr1)
-					exitCode = 1
-				} else if wErr2 != nil {
-					finalErr = fmt.Errorf("target pg_restore failed: %w", wErr2)
-					exitCode = 1
+					var wg sync.WaitGroup
+					scan := func(stream, prefix string, p io.ReadCloser) {
+						defer wg.Done()
+						sc := bufio.NewScanner(p)
+						for sc.Scan() {
+							line := sc.Text()
+							if prefix == "[restore] " && strings.Contains(line, "pg_restore: error:") {
+								muErr.Lock()
+								if strings.Contains(line, "transaction_timeout") {
+									sawTxTimeoutErr = true
+								} else {
+									otherRestoreErrs++
+								}
+								muErr.Unlock()
+							}
+							emitLog(stream, prefix+line)
+						}
+					}
+					wg.Add(3)
+					go scan("stderr", "[dump] ", dErrPipe)
+					go scan("stdout", "[restore] ", rOutPipe)
+					go scan("stderr", "[restore] ", rErrPipe)
+					wg.Wait()
+
+					wErr1 := c1.Wait()
+					wErr2 := c2.Wait()
+					if wErr1 != nil {
+						finalErr = fmt.Errorf("source pg_dump failed: %w", wErr1)
+						exitCode = 1
+					} else if wErr2 != nil {
+						if otherRestoreErrs == 0 && sawTxTimeoutErr {
+							emitLog("info", "Ignored PG 17 transaction_timeout setting on older target server; Direct Clone succeeded.")
+						} else {
+							finalErr = fmt.Errorf("target pg_restore failed: %w", wErr2)
+							exitCode = 1
+						}
+					}
 				}
 			}
 		}

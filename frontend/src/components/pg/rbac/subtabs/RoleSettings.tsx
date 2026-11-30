@@ -608,6 +608,38 @@ export const RoleSettings: React.FC<RoleSettingsProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Direct Drop User / Group Role */}
+          <div
+            style={{
+              borderTop: '1px solid var(--border-subtle)',
+              paddingTop: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                {role.canLogin ? 'Drop User' : 'Drop Group Role'} (Direct DROP ROLE)
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                {role.isPredefined || role.name === 'postgres'
+                  ? 'System and built-in roles cannot be dropped.'
+                  : `Stages DROP ROLE "${role.name}"; directly without REASSIGN OWNED (use Safe Offboard above if the role still owns objects).`}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={role.isPredefined || role.name === 'postgres'}
+              className="rbac-btn rbac-btn-danger"
+              onClick={() => onAddOp({ type: 'DROP_ROLE', roleName: role.name })}
+            >
+              <Trash2 size={12} /> {role.canLogin ? 'Drop User' : 'Drop Group Role'}
+            </button>
+          </div>
         </div>
       </section>
     </div>

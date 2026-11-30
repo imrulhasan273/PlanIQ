@@ -114,6 +114,8 @@ func TestSaveAndGetDBConnection_AllowRbacWriteRoundTrip(t *testing.T) {
 			engine TEXT NOT NULL DEFAULT 'sqlserver',
 			allow_rbac_write INTEGER NOT NULL DEFAULT 0,
 			allow_backup_restore INTEGER NOT NULL DEFAULT 0,
+			ssh_tunnel_json TEXT NOT NULL DEFAULT '',
+			environment TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);

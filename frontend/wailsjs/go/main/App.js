@@ -10,16 +10,52 @@ export function CheckPgBackupDiskSpace(arg1, arg2) {
   return window['go']['main']['App']['CheckPgBackupDiskSpace'](arg1, arg2);
 }
 
+export function CheckPgBackupPreflight(arg1) {
+  return window['go']['main']['App']['CheckPgBackupPreflight'](arg1);
+}
+
+export function CloseSSHConsole() {
+  return window['go']['main']['App']['CloseSSHConsole']();
+}
+
+export function CloseSSHConsoleTab(arg1) {
+  return window['go']['main']['App']['CloseSSHConsoleTab'](arg1);
+}
+
+export function ComparePgBackupTOCs(arg1, arg2) {
+  return window['go']['main']['App']['ComparePgBackupTOCs'](arg1, arg2);
+}
+
 export function ComparePlans(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ComparePlans'](arg1, arg2, arg3, arg4);
+}
+
+export function ComparePostgresSchemas(arg1, arg2) {
+  return window['go']['main']['App']['ComparePostgresSchemas'](arg1, arg2);
+}
+
+export function CompressPgBackupParallel(arg1, arg2) {
+  return window['go']['main']['App']['CompressPgBackupParallel'](arg1, arg2);
 }
 
 export function ConnectLiveDB(arg1) {
   return window['go']['main']['App']['ConnectLiveDB'](arg1);
 }
 
+export function CreateRemoteSSHDir(arg1) {
+  return window['go']['main']['App']['CreateRemoteSSHDir'](arg1);
+}
+
+export function DecryptPgBackupFile(arg1, arg2) {
+  return window['go']['main']['App']['DecryptPgBackupFile'](arg1, arg2);
+}
+
 export function DeleteDBConnection(arg1) {
   return window['go']['main']['App']['DeleteDBConnection'](arg1);
+}
+
+export function DeletePgBackupFile(arg1) {
+  return window['go']['main']['App']['DeletePgBackupFile'](arg1);
 }
 
 export function DeletePgBackupJob(arg1) {
@@ -30,12 +66,44 @@ export function DeletePgBackupProfile(arg1) {
   return window['go']['main']['App']['DeletePgBackupProfile'](arg1);
 }
 
+export function DeletePgBackupSchedule(arg1) {
+  return window['go']['main']['App']['DeletePgBackupSchedule'](arg1);
+}
+
+export function DeleteSSHCustomCommand(arg1) {
+  return window['go']['main']['App']['DeleteSSHCustomCommand'](arg1);
+}
+
+export function DeleteSqlScratchpadItem(arg1) {
+  return window['go']['main']['App']['DeleteSqlScratchpadItem'](arg1);
+}
+
 export function DisconnectLiveDB() {
   return window['go']['main']['App']['DisconnectLiveDB']();
 }
 
+export function DownloadFileFromSSH(arg1) {
+  return window['go']['main']['App']['DownloadFileFromSSH'](arg1);
+}
+
+export function EncryptPgBackupFile(arg1, arg2) {
+  return window['go']['main']['App']['EncryptPgBackupFile'](arg1, arg2);
+}
+
 export function ExecutePgRbacScript(arg1) {
   return window['go']['main']['App']['ExecutePgRbacScript'](arg1);
+}
+
+export function ExecutePgRbacScriptWithMode(arg1, arg2) {
+  return window['go']['main']['App']['ExecutePgRbacScriptWithMode'](arg1, arg2);
+}
+
+export function ExecutePgSyncSQL(arg1, arg2) {
+  return window['go']['main']['App']['ExecutePgSyncSQL'](arg1, arg2);
+}
+
+export function ExportPgBackupAuditReport(arg1, arg2) {
+  return window['go']['main']['App']['ExportPgBackupAuditReport'](arg1, arg2);
 }
 
 export function GeneratePgBackupScript(arg1) {
@@ -222,6 +290,10 @@ export function GetPgSequencePrivilegesForRole(arg1) {
   return window['go']['main']['App']['GetPgSequencePrivilegesForRole'](arg1);
 }
 
+export function GetPgSyncOverview(arg1) {
+  return window['go']['main']['App']['GetPgSyncOverview'](arg1);
+}
+
 export function GetPgTableColumns(arg1, arg2) {
   return window['go']['main']['App']['GetPgTableColumns'](arg1, arg2);
 }
@@ -242,8 +314,20 @@ export function GetRadarPagePollingConfig() {
   return window['go']['main']['App']['GetRadarPagePollingConfig']();
 }
 
+export function GetSSHConfigAliases() {
+  return window['go']['main']['App']['GetSSHConfigAliases']();
+}
+
+export function GetSSHCustomCommands() {
+  return window['go']['main']['App']['GetSSHCustomCommands']();
+}
+
 export function GetSavedDBConnections() {
   return window['go']['main']['App']['GetSavedDBConnections']();
+}
+
+export function GetSqlScratchpadItems(arg1, arg2) {
+  return window['go']['main']['App']['GetSqlScratchpadItems'](arg1, arg2);
 }
 
 export function InspectPgBackupTOC(arg1) {
@@ -252,6 +336,18 @@ export function InspectPgBackupTOC(arg1) {
 
 export function InspectPgMultiDbManifest(arg1) {
   return window['go']['main']['App']['InspectPgMultiDbManifest'](arg1);
+}
+
+export function InspectRemoteLinuxUsers() {
+  return window['go']['main']['App']['InspectRemoteLinuxUsers']();
+}
+
+export function ListPgBackupSchedules() {
+  return window['go']['main']['App']['ListPgBackupSchedules']();
+}
+
+export function ListRemoteSSHDir(arg1) {
+  return window['go']['main']['App']['ListRemoteSSHDir'](arg1);
 }
 
 export function OpenBackupFolderInOS(arg1) {
@@ -274,12 +370,20 @@ export function ParsePlan(arg1, arg2) {
   return window['go']['main']['App']['ParsePlan'](arg1, arg2);
 }
 
+export function PickAndUploadFileToSSH(arg1) {
+  return window['go']['main']['App']['PickAndUploadFileToSSH'](arg1);
+}
+
 export function PickPgBackupOutputPath(arg1, arg2) {
   return window['go']['main']['App']['PickPgBackupOutputPath'](arg1, arg2);
 }
 
 export function PickPgRestoreSource(arg1) {
   return window['go']['main']['App']['PickPgRestoreSource'](arg1);
+}
+
+export function PickSSHPrivateKeyFile() {
+  return window['go']['main']['App']['PickSSHPrivateKeyFile']();
 }
 
 export function PreviewPgDirectClone(arg1) {
@@ -298,6 +402,22 @@ export function PreviewPgRestore(arg1) {
   return window['go']['main']['App']['PreviewPgRestore'](arg1);
 }
 
+export function ResetPgDbSyncToStandalone(arg1, arg2) {
+  return window['go']['main']['App']['ResetPgDbSyncToStandalone'](arg1, arg2);
+}
+
+export function ResizeSSHConsole(arg1, arg2) {
+  return window['go']['main']['App']['ResizeSSHConsole'](arg1, arg2);
+}
+
+export function ResizeSSHConsoleTab(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResizeSSHConsoleTab'](arg1, arg2, arg3);
+}
+
+export function RunPgBackupScheduleNow(arg1) {
+  return window['go']['main']['App']['RunPgBackupScheduleNow'](arg1);
+}
+
 export function RunPgImpersonatedQuery(arg1, arg2) {
   return window['go']['main']['App']['RunPgImpersonatedQuery'](arg1, arg2);
 }
@@ -310,6 +430,14 @@ export function RunPgSecurityAudit() {
   return window['go']['main']['App']['RunPgSecurityAudit']();
 }
 
+export function RunPgTestRestoreSandbox(arg1) {
+  return window['go']['main']['App']['RunPgTestRestoreSandbox'](arg1);
+}
+
+export function RunReadOnlySQL(arg1) {
+  return window['go']['main']['App']['RunReadOnlySQL'](arg1);
+}
+
 export function SaveDBConnection(arg1) {
   return window['go']['main']['App']['SaveDBConnection'](arg1);
 }
@@ -318,12 +446,40 @@ export function SavePgBackupProfile(arg1) {
   return window['go']['main']['App']['SavePgBackupProfile'](arg1);
 }
 
+export function SavePgBackupSchedule(arg1) {
+  return window['go']['main']['App']['SavePgBackupSchedule'](arg1);
+}
+
 export function SavePgBackupScriptFile(arg1, arg2) {
   return window['go']['main']['App']['SavePgBackupScriptFile'](arg1, arg2);
 }
 
+export function SaveSSHCustomCommand(arg1) {
+  return window['go']['main']['App']['SaveSSHCustomCommand'](arg1);
+}
+
+export function SaveSqlScratchpadItem(arg1) {
+  return window['go']['main']['App']['SaveSqlScratchpadItem'](arg1);
+}
+
+export function SaveTerminalLogDialog(arg1, arg2) {
+  return window['go']['main']['App']['SaveTerminalLogDialog'](arg1, arg2);
+}
+
+export function SaveTextExportDialog(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SaveTextExportDialog'](arg1, arg2, arg3, arg4);
+}
+
+export function ScanPgBackupDirectory(arg1) {
+  return window['go']['main']['App']['ScanPgBackupDirectory'](arg1);
+}
+
 export function SelectPgBackupBinDir() {
   return window['go']['main']['App']['SelectPgBackupBinDir']();
+}
+
+export function SendPgBackupWebhook(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendPgBackupWebhook'](arg1, arg2, arg3);
 }
 
 export function SetActiveEngine(arg1) {
@@ -336,6 +492,10 @@ export function SetAppTheme(arg1) {
 
 export function SetDefaultDBConnection(arg1) {
   return window['go']['main']['App']['SetDefaultDBConnection'](arg1);
+}
+
+export function SetPgRbacTargetDatabase(arg1) {
+  return window['go']['main']['App']['SetPgRbacTargetDatabase'](arg1);
 }
 
 export function SetRadarPagePolling(arg1, arg2) {
@@ -358,14 +518,54 @@ export function StartPgRestore(arg1) {
   return window['go']['main']['App']['StartPgRestore'](arg1);
 }
 
+export function StartSSHConsole(arg1, arg2) {
+  return window['go']['main']['App']['StartSSHConsole'](arg1, arg2);
+}
+
+export function StartSSHConsoleTab(arg1, arg2, arg3) {
+  return window['go']['main']['App']['StartSSHConsoleTab'](arg1, arg2, arg3);
+}
+
+export function SyncPgBackupOffsite(arg1, arg2) {
+  return window['go']['main']['App']['SyncPgBackupOffsite'](arg1, arg2);
+}
+
 export function SyncSevenDayHistory() {
   return window['go']['main']['App']['SyncSevenDayHistory']();
+}
+
+export function TestAllDBConnections() {
+  return window['go']['main']['App']['TestAllDBConnections']();
 }
 
 export function TestDBConnection(arg1) {
   return window['go']['main']['App']['TestDBConnection'](arg1);
 }
 
+export function TestSSHTunnel(arg1) {
+  return window['go']['main']['App']['TestSSHTunnel'](arg1);
+}
+
+export function TogglePgBackupSchedule(arg1) {
+  return window['go']['main']['App']['TogglePgBackupSchedule'](arg1);
+}
+
+export function UploadSSHBytes(arg1, arg2) {
+  return window['go']['main']['App']['UploadSSHBytes'](arg1, arg2);
+}
+
 export function VerifyPgBackupChecksum(arg1) {
   return window['go']['main']['App']['VerifyPgBackupChecksum'](arg1);
+}
+
+export function VerifyPgBackupFiles(arg1) {
+  return window['go']['main']['App']['VerifyPgBackupFiles'](arg1);
+}
+
+export function WriteSSHConsole(arg1) {
+  return window['go']['main']['App']['WriteSSHConsole'](arg1);
+}
+
+export function WriteSSHConsoleTab(arg1, arg2) {
+  return window['go']['main']['App']['WriteSSHConsoleTab'](arg1, arg2);
 }

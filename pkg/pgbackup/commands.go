@@ -145,6 +145,14 @@ func appendCompressionFlags(args []string, tools ToolchainInfo, compression stri
 	if comp == "" || comp == "none" {
 		return args
 	}
+	if comp == "zstd" && !tools.Capabilities.SupportsZstd {
+		*warnings = append(*warnings, fmt.Sprintf("Compression 'zstd' is not supported by your local pg_dump build (v%d); switch to gzip or none.", tools.ClientMajorVersion))
+		return args
+	}
+	if comp == "lz4" && !tools.Capabilities.SupportsLz4 {
+		*warnings = append(*warnings, fmt.Sprintf("Compression 'lz4' is not supported by your local pg_dump build (v%d); switch to gzip or none.", tools.ClientMajorVersion))
+		return args
+	}
 	if (comp == "zstd" || comp == "lz4") && !tools.Capabilities.SupportsZstdLz4 {
 		*warnings = append(*warnings, fmt.Sprintf("Compression '%s' requires PostgreSQL client tools v15+. Detected v%d; omit or switch to gzip.", comp, tools.ClientMajorVersion))
 		return args
@@ -701,6 +709,9 @@ func buildPgRestoreArgs(cfg livedb.ConnectionConfig, tools ToolchainInfo, req Re
 	if req.NoOwner {
 		args = append(args, "--no-owner")
 	}
+	if role := strings.TrimSpace(req.RestoreRole); role != "" {
+		args = append(args, "--role="+role)
+	}
 	if req.NoPrivileges {
 		args = append(args, "--no-privileges")
 	}
@@ -901,6 +912,35 @@ func BuildRestorePlan(
 	}
 }
 
+// BuildDirectClonePreCreateCmds returns psql commands to drop/create the target database before streaming when CreateTargetDB is true.
+func BuildDirectClonePreCreateCmds(
+	dstCfg livedb.ConnectionConfig,
+	tools ToolchainInfo,
+	req DirectCloneRequest,
+) []PlannedCommand {
+	if !req.CreateTargetDB {
+		return nil
+	}
+	dstDB := strings.TrimSpace(req.TargetDatabase)
+	if dstDB == "" {
+		srcDB := strings.TrimSpace(req.SourceDatabase)
+		if srcDB == "" {
+			srcDB = dstCfg.Database
+		}
+		dstDB = srcDB + "_clone"
+	}
+	qDB := `"` + strings.ReplaceAll(dstDB, `"`, `""`) + `"`
+	pBin := resolveToolPath(tools, "psql")
+	var cmds []PlannedCommand
+	if req.Clean {
+		args := append(baseConnArgs(dstCfg), "-d", "postgres", "-c", fmt.Sprintf("DROP DATABASE IF EXISTS %s;", qDB))
+		cmds = append(cmds, PlannedCommand{StepLabel: "Drop Target DB (" + dstDB + ")", Binary: pBin, Args: args, Output: dstDB})
+	}
+	args := append(baseConnArgs(dstCfg), "-d", "postgres", "-c", fmt.Sprintf("CREATE DATABASE %s;", qDB))
+	cmds = append(cmds, PlannedCommand{StepLabel: "Create Target DB (" + dstDB + ")", Binary: pBin, Args: args, Output: dstDB})
+	return cmds
+}
+
 // BuildDirectClonePlan builds a streaming pg_dump | pg_restore pipeline across DBs or servers (zero disk I/O).
 func BuildDirectClonePlan(
 	srcCfg livedb.ConnectionConfig,
@@ -924,7 +964,7 @@ func BuildDirectClonePlan(
 
 	dumpArgs := baseConnArgs(srcCfg)
 	dumpArgs = append(dumpArgs, "--format=custom", "--compress=lz4")
-	if !tools.Capabilities.SupportsZstdLz4 {
+	if !tools.Capabilities.SupportsLz4 {
 		dumpArgs[len(dumpArgs)-1] = "--compress=1"
 	}
 	switch req.ContentMode {
@@ -952,12 +992,8 @@ func BuildDirectClonePlan(
 	dumpArgs = append(dumpArgs, srcDB)
 
 	restoreArgs := baseConnArgs(dstCfg)
-	if req.CreateTargetDB {
-		restoreArgs = append(restoreArgs, "--create", "-d", "postgres")
-	} else {
-		restoreArgs = append(restoreArgs, "-d", dstDB)
-	}
-	if req.Clean {
+	restoreArgs = append(restoreArgs, "-d", dstDB)
+	if req.Clean && !req.CreateTargetDB {
 		restoreArgs = append(restoreArgs, "--clean", "--if-exists")
 	}
 	if req.NoOwner {
@@ -966,14 +1002,24 @@ func BuildDirectClonePlan(
 	if req.NoPrivileges {
 		restoreArgs = append(restoreArgs, "--no-privileges")
 	}
-	restoreArgs = append(restoreArgs, "--exit-on-error")
+	if tools.ClientMajorVersion >= 17 && tools.ServerMajorVersion > 0 && tools.ServerMajorVersion < 17 {
+		warnings = append(warnings, fmt.Sprintf("Client Tools v%d emits 'SET transaction_timeout = 0' (PG 17+); --exit-on-error is omitted so PostgreSQL v%d can ignore that setting and complete the clone.", tools.ClientMajorVersion, tools.ServerMajorVersion))
+	} else {
+		restoreArgs = append(restoreArgs, "--exit-on-error")
+	}
 
 	dumpBin := resolveToolPath(tools, "pg_dump")
 	restoreBin := resolveToolPath(tools, "pg_restore")
 	dumpCmd := PlannedCommand{StepLabel: "Stream Dump (" + srcDB + ")", Binary: dumpBin, Args: dumpArgs, Output: srcDB}
 	restoreCmd := PlannedCommand{StepLabel: "Stream Restore (" + dstDB + ")", Binary: restoreBin, Args: restoreArgs, Output: dstDB}
 
-	display := FormatCommandForDisplay(dumpBin, dumpArgs) + " |\n  " + FormatCommandForDisplay(restoreBin, restoreArgs)
+	preCmds := BuildDirectClonePreCreateCmds(dstCfg, tools, req)
+	var displayLines []string
+	for _, pc := range preCmds {
+		displayLines = append(displayLines, FormatCommandForDisplay(pc.Binary, pc.Args))
+	}
+	displayLines = append(displayLines, FormatCommandForDisplay(dumpBin, dumpArgs)+" |\n  "+FormatCommandForDisplay(restoreBin, restoreArgs))
+	display := strings.Join(displayLines, "\n")
 
 	var analyzeCmd *PlannedCommand
 	if req.RunAnalyzeAfter {

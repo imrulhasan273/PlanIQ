@@ -11,19 +11,53 @@ export function CancelPgBackupJob():Promise<void>;
 
 export function CheckPgBackupDiskSpace(arg1:string,arg2:number):Promise<pgbackup.DiskSpaceInfo>;
 
+export function CheckPgBackupPreflight(arg1:string):Promise<pgbackup.PreflightReport>;
+
+export function CloseSSHConsole():Promise<void>;
+
+export function CloseSSHConsoleTab(arg1:string):Promise<void>;
+
+export function ComparePgBackupTOCs(arg1:string,arg2:string):Promise<pgbackup.TocDiffResult>;
+
 export function ComparePlans(arg1:string,arg2:string,arg3:string,arg4:string):Promise<sqlplan.PlanComparison>;
+
+export function ComparePostgresSchemas(arg1:string,arg2:string):Promise<livedb.SchemaDiffReport>;
+
+export function CompressPgBackupParallel(arg1:string,arg2:string):Promise<string>;
 
 export function ConnectLiveDB(arg1:livedb.ConnectionConfig):Promise<livedb.ConnectionStatus>;
 
+export function CreateRemoteSSHDir(arg1:string):Promise<void>;
+
+export function DecryptPgBackupFile(arg1:string,arg2:string):Promise<string>;
+
 export function DeleteDBConnection(arg1:string):Promise<void>;
+
+export function DeletePgBackupFile(arg1:string):Promise<void>;
 
 export function DeletePgBackupJob(arg1:string):Promise<void>;
 
 export function DeletePgBackupProfile(arg1:string):Promise<void>;
 
+export function DeletePgBackupSchedule(arg1:string):Promise<void>;
+
+export function DeleteSSHCustomCommand(arg1:string):Promise<void>;
+
+export function DeleteSqlScratchpadItem(arg1:string):Promise<void>;
+
 export function DisconnectLiveDB():Promise<void>;
 
+export function DownloadFileFromSSH(arg1:string):Promise<string>;
+
+export function EncryptPgBackupFile(arg1:string,arg2:string):Promise<string>;
+
 export function ExecutePgRbacScript(arg1:string):Promise<void>;
+
+export function ExecutePgRbacScriptWithMode(arg1:string,arg2:string):Promise<void>;
+
+export function ExecutePgSyncSQL(arg1:string,arg2:string):Promise<string>;
+
+export function ExportPgBackupAuditReport(arg1:string,arg2:string):Promise<string>;
 
 export function GeneratePgBackupScript(arg1:pgbackup.ScriptExportRequest):Promise<string>;
 
@@ -117,6 +151,8 @@ export function GetPgSchemaPrivilegesForRole(arg1:string):Promise<Array<livedb.P
 
 export function GetPgSequencePrivilegesForRole(arg1:string):Promise<Array<livedb.PgObjectPrivilege>>;
 
+export function GetPgSyncOverview(arg1:string):Promise<pgbackup.PgSyncOverview>;
+
 export function GetPgTableColumns(arg1:string,arg2:string):Promise<Array<string>>;
 
 export function GetPgTablePrivilegesForRole(arg1:string):Promise<Array<livedb.PgObjectPrivilege>>;
@@ -127,11 +163,23 @@ export function GetQueryStoreDiagnostic(arg1:number):Promise<livedb.QueryStoreDi
 
 export function GetRadarPagePollingConfig():Promise<Record<string, boolean>>;
 
+export function GetSSHConfigAliases():Promise<Array<livedb.SSHConfigAlias>>;
+
+export function GetSSHCustomCommands():Promise<Array<configdb.SSHCustomCommand>>;
+
 export function GetSavedDBConnections():Promise<Array<configdb.DBConnectionProfile>>;
+
+export function GetSqlScratchpadItems(arg1:string,arg2:number):Promise<Array<configdb.SqlScratchpadItem>>;
 
 export function InspectPgBackupTOC(arg1:string):Promise<Array<pgbackup.TocEntry>>;
 
 export function InspectPgMultiDbManifest(arg1:string):Promise<pgbackup.MultiDbManifest>;
+
+export function InspectRemoteLinuxUsers():Promise<livedb.LinuxUsersOverview>;
+
+export function ListPgBackupSchedules():Promise<Array<pgbackup.BackupScheduleRule>>;
+
+export function ListRemoteSSHDir(arg1:string):Promise<livedb.RemoteDirListing>;
 
 export function OpenBackupFolderInOS(arg1:string):Promise<void>;
 
@@ -143,9 +191,13 @@ export function OpenFilePickerForEngine(arg1:string):Promise<main.SelectedPlanFi
 
 export function ParsePlan(arg1:string,arg2:string):Promise<sqlplan.PlanAnalysis>;
 
+export function PickAndUploadFileToSSH(arg1:string):Promise<string>;
+
 export function PickPgBackupOutputPath(arg1:string,arg2:string):Promise<string>;
 
 export function PickPgRestoreSource(arg1:boolean):Promise<string>;
+
+export function PickSSHPrivateKeyFile():Promise<string>;
 
 export function PreviewPgDirectClone(arg1:pgbackup.DirectCloneRequest):Promise<pgbackup.BackupCommandPreview>;
 
@@ -155,25 +207,53 @@ export function PreviewPgPhysicalBackup(arg1:pgbackup.PhysicalBackupRequest):Pro
 
 export function PreviewPgRestore(arg1:pgbackup.RestoreRequest):Promise<pgbackup.BackupCommandPreview>;
 
+export function ResetPgDbSyncToStandalone(arg1:string,arg2:boolean):Promise<string>;
+
+export function ResizeSSHConsole(arg1:number,arg2:number):Promise<void>;
+
+export function ResizeSSHConsoleTab(arg1:string,arg2:number,arg3:number):Promise<void>;
+
+export function RunPgBackupScheduleNow(arg1:string):Promise<string>;
+
 export function RunPgImpersonatedQuery(arg1:string,arg2:string):Promise<livedb.PgQueryResult>;
 
 export function RunPgImpersonatedQueryInDB(arg1:string,arg2:string,arg3:string):Promise<livedb.PgQueryResult>;
 
 export function RunPgSecurityAudit():Promise<Array<livedb.SecurityAuditFinding>>;
 
+export function RunPgTestRestoreSandbox(arg1:string):Promise<pgbackup.TestRestoreResult>;
+
+export function RunReadOnlySQL(arg1:string):Promise<livedb.ReadOnlyQueryResult>;
+
 export function SaveDBConnection(arg1:configdb.DBConnectionProfile):Promise<configdb.DBConnectionProfile>;
 
 export function SavePgBackupProfile(arg1:configdb.PgBackupProfile):Promise<configdb.PgBackupProfile>;
 
+export function SavePgBackupSchedule(arg1:pgbackup.BackupScheduleRule):Promise<pgbackup.BackupScheduleRule>;
+
 export function SavePgBackupScriptFile(arg1:string,arg2:string):Promise<string>;
 
+export function SaveSSHCustomCommand(arg1:configdb.SSHCustomCommand):Promise<configdb.SSHCustomCommand>;
+
+export function SaveSqlScratchpadItem(arg1:configdb.SqlScratchpadItem):Promise<configdb.SqlScratchpadItem>;
+
+export function SaveTerminalLogDialog(arg1:string,arg2:string):Promise<string>;
+
+export function SaveTextExportDialog(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
+
+export function ScanPgBackupDirectory(arg1:string):Promise<Array<pgbackup.BackupFileEntry>>;
+
 export function SelectPgBackupBinDir():Promise<pgbackup.ToolchainInfo>;
+
+export function SendPgBackupWebhook(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function SetActiveEngine(arg1:string):Promise<void>;
 
 export function SetAppTheme(arg1:string):Promise<void>;
 
 export function SetDefaultDBConnection(arg1:string):Promise<void>;
+
+export function SetPgRbacTargetDatabase(arg1:string):Promise<void>;
 
 export function SetRadarPagePolling(arg1:string,arg2:boolean):Promise<void>;
 
@@ -185,8 +265,28 @@ export function StartPgPhysicalBackup(arg1:pgbackup.PhysicalBackupRequest):Promi
 
 export function StartPgRestore(arg1:pgbackup.RestoreRequest):Promise<string>;
 
+export function StartSSHConsole(arg1:number,arg2:number):Promise<void>;
+
+export function StartSSHConsoleTab(arg1:string,arg2:number,arg3:number):Promise<void>;
+
+export function SyncPgBackupOffsite(arg1:string,arg2:string):Promise<string>;
+
 export function SyncSevenDayHistory():Promise<livedb.SevenDaySyncResult>;
+
+export function TestAllDBConnections():Promise<Array<main.ConnectionPingResult>>;
 
 export function TestDBConnection(arg1:livedb.ConnectionConfig):Promise<livedb.ConnectionStatus>;
 
+export function TestSSHTunnel(arg1:livedb.ConnectionConfig):Promise<string>;
+
+export function TogglePgBackupSchedule(arg1:string):Promise<pgbackup.BackupScheduleRule>;
+
+export function UploadSSHBytes(arg1:string,arg2:string):Promise<number>;
+
 export function VerifyPgBackupChecksum(arg1:string):Promise<pgbackup.ChecksumVerifyResult>;
+
+export function VerifyPgBackupFiles(arg1:Array<string>):Promise<Array<pgbackup.BackupVerifyItemResult>>;
+
+export function WriteSSHConsole(arg1:string):Promise<void>;
+
+export function WriteSSHConsoleTab(arg1:string,arg2:string):Promise<void>;

@@ -15,6 +15,7 @@ import {
   Trash2,
   FileCode2,
   Plus,
+  Check,
 } from 'lucide-react';
 import {
   BackupCatalog,
@@ -35,8 +36,10 @@ import {
   DynamicFilterColumn,
   applyDynamicFilters,
   createDefaultDynamicFilter,
+  useTablePagination,
 } from '../../rbac/components/DynamicTableFilter';
 import { buildTimestampedChildPath, syncOutputPathForFormat } from '../utils/pathHelpers';
+import { PathLocationToggle, RemotePathBrowserModal } from '../components/RemotePathBrowserModal';
 
 interface LogicalBackupPanelProps {
   req: LogicalBackupRequest;
@@ -50,6 +53,7 @@ interface LogicalBackupPanelProps {
   onDeleteProfile: (id: string) => void;
   onOpenScriptModal: () => void;
   diskSpace: DiskSpaceInfo | null;
+  sshTunneled?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -76,10 +80,12 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
   onDeleteProfile,
   onOpenScriptModal,
   diskSpace,
+  sshTunneled = false,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [showSaveModal, setShowSaveModal] = useState(false);
+  const [remoteBrowserOpen, setRemoteBrowserOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [tableFilters, setTableFilters] = useState<DynamicColumnFilter[]>(() => [
     createDefaultDynamicFilter('__any__'),
@@ -141,6 +147,15 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
     });
   }, [catalog?.tables, tableFilters, tableFilterCols]);
 
+  const tablePagination = useTablePagination(filteredTables);
+  const maxTableSizeBytes = useMemo(() => {
+    let m = 1;
+    for (const t of catalog?.tables ?? []) {
+      if (t.sizeBytes > m) m = t.sizeBytes;
+    }
+    return m;
+  }, [catalog?.tables]);
+
   const tablespaceObjectCounts = useMemo(() => {
     const map = new Map<string, number>();
     (catalog?.tables ?? []).forEach((t) => {
@@ -150,6 +165,10 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
   }, [catalog?.tables]);
 
   const browseOutput = async () => {
+    if (sshTunneled && req.pathLocation === 'remote_vps') {
+      setRemoteBrowserOpen(true);
+      return;
+    }
     const modeFormat =
       req.mode === 'multi_db'
         ? 'multi_db'
@@ -172,11 +191,18 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
 
   const applyTurboPreset = () => {
     const jobs = toolchain?.recommendedJobs || 4;
-    const comp: CompressionType = caps?.supportsZstdLz4 === false ? 'gzip' : 'zstd';
+    const comp: CompressionType =
+      caps?.supportsZstd ? 'zstd' : caps?.supportsLz4 ? 'lz4' : 'gzip';
     const baseName = `${req.database || 'postgres'}_${req.mode}_turbo`;
     let nextPath = req.outputPath;
     if (!nextPath.trim()) {
-      nextPath = buildTimestampedChildPath(toolchain?.hostOs === 'windows' ? 'D:\\Backups' : '/var/backups/postgresql', baseName);
+      const defaultDir =
+        toolchain?.hostOs === 'windows'
+          ? 'D:\\Backups'
+          : toolchain?.hostOs === 'darwin'
+            ? '~/Backups/PostgreSQL'
+            : '/var/backups/postgresql';
+      nextPath = buildTimestampedChildPath(defaultDir, baseName);
     } else {
       nextPath = syncOutputPathForFormat(nextPath, 'directory', req.mode, req.database);
     }
@@ -356,12 +382,46 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
               </div>
             )}
 
+            <div className="pgb-field" style={{ minWidth: 210 }}>
+              <label className="pgb-field-label">Execution Mode</label>
+              <select
+                className="rbac-select"
+                value={req.executionMode || 'local'}
+                onChange={(e) => patch({ executionMode: e.target.value as 'local' | 'remote_ssh' })}
+                title="Remote SSH runs pg_dump/pg_dumpall directly on the VPS and streams the backup back to your Mac (5x-20x faster)"
+              >
+                <option value="local">Execute From Local (Stream over tunnel)</option>
+                <option
+                  value="remote_ssh"
+                  disabled={!sshTunneled || isMultiDbMode || (req.format === 'directory' && req.pathLocation !== 'remote_vps')}
+                >
+                  {sshTunneled
+                    ? isMultiDbMode || (req.format === 'directory' && req.pathLocation !== 'remote_vps')
+                      ? 'Execute on Remote via SSH (Single-file or Remote VPS path)'
+                      : 'Execute on Remote via SSH (5x–20x Faster)'
+                    : 'Execute on Remote via SSH (Requires SSH Tunnel)'}
+                </option>
+              </select>
+            </div>
+
             <div className="pgb-field" style={{ flex: 1, minWidth: 260 }}>
-              <label className="pgb-field-label">
-                {req.format === 'directory' || isMultiDbMode
-                  ? 'Output Directory (created automatically)'
-                  : 'Output File Path'}
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <label className="pgb-field-label">
+                  {req.format === 'directory' || isMultiDbMode
+                    ? 'Output Directory (created automatically)'
+                    : 'Output File Path'}
+                </label>
+                <PathLocationToggle
+                  sshTunneled={sshTunneled}
+                  value={req.pathLocation}
+                  onChange={(loc) =>
+                    patch({
+                      pathLocation: loc,
+                      executionMode: loc === 'remote_vps' ? 'remote_ssh' : req.executionMode,
+                    })
+                  }
+                />
+              </div>
               <div className="pgb-input-row">
                 <input
                   className="rbac-input rbac-mono"
@@ -425,17 +485,34 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
                 </button>
               </div>
             </div>
-            <div className="pgb-toggle-grid" style={{ maxHeight: 170, overflowY: 'auto' }}>
-              {filteredSchemas.map((s) => (
-                <label key={s} className="pgb-toggle-item rbac-mono">
-                  <input
-                    type="checkbox"
-                    checked={req.schemas.includes(s)}
-                    onChange={() => toggleInList('schemas', s)}
-                  />
-                  <span>{s}</span>
-                </label>
-              ))}
+            <div className="pgb-schema-wrap">
+              {filteredSchemas.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 4px' }}>
+                  {schemas.length === 0
+                    ? `No user schemas loaded for "${req.database || 'postgres'}". Click Refresh Catalog above if the database just changed.`
+                    : `No schemas match "${simpleSearch}".`}
+                </div>
+              ) : (
+                filteredSchemas.map((s) => {
+                  const isSel = req.schemas.includes(s);
+                  const objCount = (catalog?.tables ?? []).filter((t) => t.schema === s).length;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      className={`pgb-schema-chip rbac-mono ${isSel ? 'selected' : ''}`}
+                      onClick={() => toggleInList('schemas', s)}
+                      title={`${s}${objCount > 0 ? ` (${objCount} objects)` : ''}`}
+                    >
+                      <span className="pgb-schema-check">
+                        {isSel && <Check size={10} strokeWidth={3} />}
+                      </span>
+                      <span>{s}</span>
+                      {objCount > 0 && <span className="pgb-schema-count">{objCount}</span>}
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -446,7 +523,7 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
               <span className="rbac-section-title">
                 Select Tables / Views / Partitions ({req.tables.length} selected)
               </span>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="rbac-btn"
@@ -457,6 +534,34 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
                   }}
                 >
                   Select Matching ({filteredTables.length})
+                </button>
+                <button
+                  type="button"
+                  className="rbac-btn"
+                  title="Exclude data from tables > 100 MB (schema still dumped)"
+                  onClick={() => {
+                    const big = (catalog?.tables ?? [])
+                      .filter((t) => t.sizeBytes > 100 * 1024 * 1024)
+                      .map((t) => `${t.schema}.${t.name}`);
+                    const set = new Set([...req.excludeTableData, ...big]);
+                    patch({ excludeTableData: Array.from(set) });
+                  }}
+                >
+                  Exclude Data &gt;100MB
+                </button>
+                <button
+                  type="button"
+                  className="rbac-btn"
+                  title="Exclude data from *_log, *_logs, *_tmp, *_audit tables"
+                  onClick={() => {
+                    const logs = (catalog?.tables ?? [])
+                      .filter((t) => /_(log|logs|tmp|temp|audit)$/i.test(t.name))
+                      .map((t) => `${t.schema}.${t.name}`);
+                    const set = new Set([...req.excludeTableData, ...logs]);
+                    patch({ excludeTableData: Array.from(set) });
+                  }}
+                >
+                  Exclude *_log/*_tmp Data
                 </button>
                 <button type="button" className="rbac-btn" onClick={() => patch({ tables: [] })}>
                   Clear All
@@ -472,6 +577,7 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
               filteredCount={filteredTables.length}
               itemLabel="objects"
               compact
+              pagination={tablePagination.control}
             />
 
             <div className="rbac-table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
@@ -486,28 +592,52 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTables.map((t) => {
-                    const full = `${t.schema}.${t.name}`;
-                    const checked = req.tables.includes(full);
-                    return (
-                      <tr key={full} onClick={() => toggleInList('tables', full)} style={{ cursor: 'pointer' }}>
-                        <td className="center" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleInList('tables', full)}
-                          />
-                        </td>
+                  {tablePagination.paginatedItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '16px', fontSize: 12 }}>
+                        {(catalog?.tables ?? []).length === 0
+                          ? `No tables or views loaded for "${req.database || 'postgres'}". Click Refresh Catalog if you just switched databases.`
+                          : 'No objects match the current filter.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    tablePagination.paginatedItems.map((t) => {
+                      const full = `${t.schema}.${t.name}`;
+                      const checked = req.tables.includes(full);
+                      return (
+                        <tr key={full} onClick={() => toggleInList('tables', full)} style={{ cursor: 'pointer' }}>
+                          <td className="center" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              className="pgb-checkbox"
+                              checked={checked}
+                              onChange={() => toggleInList('tables', full)}
+                            />
+                          </td>
                         <td className="rbac-mono">
                           <span style={{ color: 'var(--text-dim)' }}>{t.schema}.</span>
                           <strong>{t.name}</strong>
                         </td>
                         <td style={{ color: 'var(--text-muted)', fontSize: 11 }}>{t.objectType}</td>
                         <td className="rbac-mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>{t.tablespace}</td>
-                        <td className="rbac-mono" style={{ fontSize: 11 }}>{formatBytes(t.sizeBytes)}</td>
+                        <td className="rbac-mono" style={{ fontSize: 11, minWidth: 110 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ minWidth: 52 }}>{formatBytes(t.sizeBytes)}</span>
+                            <div style={{ flex: 1, height: 5, background: 'rgba(148,163,184,0.18)', borderRadius: 3, overflow: 'hidden', minWidth: 40 }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${Math.max(t.sizeBytes > 0 ? 4 : 0, Math.round((t.sizeBytes / maxTableSizeBytes) * 100))}%`,
+                                  background: t.sizeBytes > 100 * 1024 * 1024 ? 'var(--accent-amber)' : 'var(--accent-cyan)',
+                                  borderRadius: 3,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </td>
                       </tr>
                     );
-                  })}
+                  }))}
                 </tbody>
               </table>
             </div>
@@ -682,8 +812,12 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
                 >
                   <option value="none">None</option>
                   <option value="gzip">gzip (Universal)</option>
-                  <option value="zstd">zstd (PG 15+ Fastest/Best)</option>
-                  <option value="lz4">lz4 (PG 15+ Ultra-Fast)</option>
+                  <option value="zstd" disabled={caps?.supportsZstd === false || caps?.supportsZstdLz4 === false}>
+                    zstd (PG 15+ Fastest/Best){caps?.supportsZstd === false ? ' — unsupported in local pg_dump' : ''}
+                  </option>
+                  <option value="lz4" disabled={caps?.supportsLz4 === false || caps?.supportsZstdLz4 === false}>
+                    lz4 (PG 15+ Ultra-Fast){caps?.supportsLz4 === false ? ' — unsupported in local pg_dump' : ''}
+                  </option>
                 </select>
               </div>
             )}
@@ -882,12 +1016,22 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
                 {!isClusterMode && (
                   <div className="pgb-field">
                     <label className="pgb-field-label">Encoding</label>
-                    <input
-                      className="rbac-input rbac-mono"
-                      placeholder="e.g. UTF8"
-                      value={req.encoding}
+                    <select
+                      className="rbac-select"
+                      value={req.encoding || 'UTF8'}
                       onChange={(e) => patch({ encoding: e.target.value })}
-                    />
+                    >
+                      <option value="UTF8">UTF8 (Recommended)</option>
+                      <option value="SQL_ASCII">SQL_ASCII</option>
+                      <option value="LATIN1">LATIN1</option>
+                      <option value="LATIN9">LATIN9</option>
+                      <option value="WIN1252">WIN1252</option>
+                      <option value="WIN1251">WIN1251</option>
+                      <option value="EUC_JP">EUC_JP</option>
+                      <option value="EUC_KR">EUC_KR</option>
+                      <option value="KOI8R">KOI8R</option>
+                      <option value="">Server Default</option>
+                    </select>
                   </div>
                 )}
                 {isClusterMode && (
@@ -996,6 +1140,19 @@ export const LogicalBackupPanel: React.FC<LogicalBackupPanelProps> = ({
           </form>
         </div>
       )}
+      <RemotePathBrowserModal
+        isOpen={remoteBrowserOpen}
+        mode={req.format === 'directory' || isMultiDbMode ? 'save_dir' : 'save_file'}
+        initialPath={req.outputPath || '/tmp'}
+        defaultFilename={
+          isClusterMode
+            ? `${req.mode}.sql`
+            : `${req.database || 'postgres'}_${req.mode}.${req.format === 'plain' ? 'sql' : req.format === 'tar' ? 'tar' : 'dump'}`
+        }
+        title="Select Remote VPS Backup Destination (via SSH)"
+        onSelect={(remotePath) => patch({ outputPath: remotePath, pathLocation: 'remote_vps', executionMode: 'remote_ssh' })}
+        onClose={() => setRemoteBrowserOpen(false)}
+      />
     </div>
   );
 };

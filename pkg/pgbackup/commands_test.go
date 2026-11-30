@@ -256,6 +256,14 @@ func TestEnterpriseHelpers_Sha256_Filter_Script_DiskSpace(t *testing.T) {
 	if !strings.Contains(sh, "#!/usr/bin/env bash") || !strings.Contains(sh, "sha256sum") || !strings.Contains(sh, "RETENTION_DAYS=7") {
 		t.Fatalf("unexpected bash script:\n%s", sh)
 	}
+	mac := GenerateAutomationScript(cfg, ScriptExportRequest{TargetOS: "macos_bash", RetentionDays: 7, IncludeSha256: true, Database: "appdb", Mode: "schema", Format: "custom", Compression: "gzip", CompressionLevel: 6, Schemas: []string{"public"}})
+	if !strings.Contains(mac, "shasum -a 256") || !strings.Contains(mac, "--format=custom") || !strings.Contains(mac, "--compress=gzip:6") || !strings.Contains(mac, "--schema=public") {
+		t.Fatalf("unexpected macOS bash script:\n%s", mac)
+	}
+	alma := GenerateAutomationScript(cfg, ScriptExportRequest{TargetOS: "almalinux_bash", RetentionDays: 10, IncludeSha256: true, Database: "appdb", Mode: "full_db"})
+	if !strings.Contains(alma, "AlmaLinux 10") || !strings.Contains(alma, "/usr/pgsql-") || !strings.Contains(alma, "sha256sum") {
+		t.Fatalf("unexpected AlmaLinux bash script:\n%s", alma)
+	}
 
 	// Restore boost PGOPTIONS & post-restore ANALYZE
 	env := BuildRestoreChildEnv(cfg, true, "1GB")
@@ -267,10 +275,16 @@ func TestEnterpriseHelpers_Sha256_Filter_Script_DiskSpace(t *testing.T) {
 		SourceKind:      "archive",
 		TargetDatabase:  "appdb",
 		ParallelJobs:    4,
+		NoOwner:         true,
+		RestoreRole:     "usr_uddeshyo_dev",
 		RunAnalyzeAfter: true,
 	}, "")
 	if err != nil || len(rCmds) != 2 || !strings.Contains(rPreview.DisplayCommand, "ANALYZE VERBOSE;") {
 		t.Fatalf("expected pg_restore + ANALYZE commands, got %d cmds preview=%s err=%v", len(rCmds), rPreview.DisplayCommand, err)
+	}
+	rJoined := strings.Join(rCmds[0].Args, " ")
+	if !strings.Contains(rJoined, "--no-owner") || !strings.Contains(rJoined, "--role=usr_uddeshyo_dev") {
+		t.Fatalf("expected --no-owner and --role=usr_uddeshyo_dev in restore args, got %q", rJoined)
 	}
 
 	// Direct Clone plan

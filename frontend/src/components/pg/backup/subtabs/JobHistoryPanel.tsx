@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { FolderOpen, Trash2, ShieldCheck, RotateCcw, RefreshCw, FileCheck2 } from 'lucide-react';
+import { FolderOpen, Trash2, ShieldCheck, RotateCcw, RefreshCw, FileCheck2, Download } from 'lucide-react';
 import { ChecksumVerifyResult, PgBackupJobRecord } from '../../../../types/pgbackup';
-import { VerifyPgBackupChecksum } from '../../../../../wailsjs/go/main/App';
+import { formatLocalDateTime, getLocalUtcOffsetLabel } from '../../../../utils/dateTime';
+import { ExportPgBackupAuditReport, VerifyPgBackupChecksum } from '../../../../../wailsjs/go/main/App';
 import {
   DynamicTableFilter,
   DynamicColumnFilter,
   DynamicFilterColumn,
   applyDynamicFilters,
   createDefaultDynamicFilter,
+  useTablePagination,
 } from '../../rbac/components/DynamicTableFilter';
 
 interface JobHistoryPanelProps {
@@ -51,6 +53,40 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
     } catch { }
   };
 
+  const handleExportAudit = async (fmt: 'md' | 'json') => {
+    try {
+      let content = '';
+      if (fmt === 'json') {
+        content = JSON.stringify({ generatedAt: new Date().toISOString(), totalJobs: filteredJobs.length, jobs: filteredJobs }, null, 2);
+      } else {
+        const tzLabel = getLocalUtcOffsetLabel();
+        const lines = [
+          '# PlanIQ PostgreSQL Backup & Restore Audit Report',
+          `Generated: ${formatLocalDateTime(new Date(), true)} (${tzLabel}) | Total Jobs: ${filteredJobs.length}`,
+          '',
+          `| Started (${tzLabel}) | Operation | Mode | Database | Format | Size | Duration | Status | Output Path |`,
+          '|---|---|---|---|---|---:|---:|---|---|',
+          ...filteredJobs.map(
+            (j) =>
+              `| ${formatLocalDateTime(j.startedAt, true)} | ${j.operation} | ${j.mode || '—'} | ${j.databaseName || '—'} | ${j.format || '—'} | ${formatBytes(j.sizeBytes)} | ${j.durationMs > 0 ? (j.durationMs / 1000).toFixed(1) + 's' : '—'} | ${j.status} | ${j.outputPath || '—'} |`,
+          ),
+        ];
+        content = lines.join('\n');
+      }
+      const savedPath = await ExportPgBackupAuditReport(fmt, content);
+      if (savedPath) {
+        setVerifyMsg({
+          targetPath: savedPath,
+          sidecarPath: savedPath,
+          expected: '',
+          actual: '',
+          matched: true,
+          message: `Exported audit report to ${savedPath}`,
+        });
+      }
+    } catch { }
+  };
+
   const filterColumns = useMemo<DynamicFilterColumn[]>(
     () => [
       { id: '__any__', label: 'All Columns', placeholder: 'Search jobs, databases, paths...' },
@@ -78,6 +114,8 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
     [jobs, filters, filterColumns],
   );
 
+  const jobPagination = useTablePagination(filteredJobs);
+
   const statusBadgeColor = (status: string) => {
     switch (status) {
       case 'succeeded':
@@ -102,6 +140,14 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
             ({jobs.length} stored in SQLite)
           </span>
           <div className="rbac-spacer" />
+          <button type="button" className="rbac-btn" onClick={() => handleExportAudit('md')} disabled={filteredJobs.length === 0}>
+            <Download size={12} />
+            <span>Audit (.md)</span>
+          </button>
+          <button type="button" className="rbac-btn" onClick={() => handleExportAudit('json')} disabled={filteredJobs.length === 0}>
+            <Download size={12} />
+            <span>Audit (.json)</span>
+          </button>
           <button type="button" className="rbac-btn" onClick={onRefresh}>
             <RefreshCw size={12} />
             <span>Refresh</span>
@@ -116,6 +162,7 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
           filteredCount={filteredJobs.length}
           itemLabel="jobs"
           compact
+          pagination={jobPagination.control}
         />
 
         {verifyMsg && (
@@ -148,7 +195,7 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
           <table className="rbac-table">
             <thead>
               <tr>
-                <th className="sticky-col">Started (UTC)</th>
+                <th className="sticky-col">Started ({getLocalUtcOffsetLabel()})</th>
                 <th>Op / Mode</th>
                 <th>Target DB</th>
                 <th>Format</th>
@@ -160,7 +207,7 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
               </tr>
             </thead>
             <tbody>
-              {filteredJobs.map((j) => {
+              {jobPagination.paginatedItems.map((j) => {
                 const isPhysicalVerifyable =
                   j.operation === 'backup' &&
                   (j.mode === 'basebackup' || j.mode === 'incremental' || j.mode === 'combine') &&
@@ -175,8 +222,8 @@ export const JobHistoryPanel: React.FC<JobHistoryPanelProps> = ({
 
                 return (
                   <tr key={j.id}>
-                    <td className="sticky-col rbac-mono" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-                      {j.startedAt.replace('T', ' ').slice(0, 19)}
+                    <td className="sticky-col rbac-mono" style={{ whiteSpace: 'nowrap', fontSize: 11 }} title={j.startedAt}>
+                      {formatLocalDateTime(j.startedAt, true)}
                     </td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       <strong style={{ fontSize: 11.5 }}>{j.operation}</strong>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   HardDrive,
   Database,
@@ -33,6 +33,7 @@ import {
 import {
   CancelPgBackupJob,
   CheckPgBackupDiskSpace,
+  CheckPgBackupPreflight,
   DeletePgBackupJob,
   DeletePgBackupProfile,
   GeneratePgBackupScript,
@@ -59,6 +60,8 @@ import { PhysicalBackupPanel } from './backup/subtabs/PhysicalBackupPanel';
 import { RestorePanel } from './backup/subtabs/RestorePanel';
 import { JobHistoryPanel } from './backup/subtabs/JobHistoryPanel';
 import { DirectClonePanel } from './backup/subtabs/DirectClonePanel';
+import { DbSyncPanel } from './backup/subtabs/DbSyncPanel';
+import { VaultSchedulePanel } from './backup/subtabs/VaultSchedulePanel';
 import { LiveCommandConsole } from './backup/components/LiveCommandConsole';
 import './rbac/rbac.css';
 import './backup/backup.css';
@@ -68,7 +71,7 @@ interface PgBackupRestoreTabProps {
   onOpenConnections?: () => void;
 }
 
-type StudioSubTab = 'logical' | 'physical' | 'clone' | 'restore' | 'history';
+type StudioSubTab = 'logical' | 'physical' | 'clone' | 'restore' | 'sync' | 'vault' | 'history';
 
 export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
   liveStatus,
@@ -162,6 +165,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
     exitOnError: true,
     parallelJobs: 1,
     noOwner: false,
+    restoreRole: '',
     noPrivileges: false,
     noTablespaces: false,
     contentMode: 'full',
@@ -178,6 +182,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
     boostMem: '512MB',
     runAnalyzeAfter: true,
     extraArgs: '',
+    executionMode: 'local',
   });
 
   const [preview, setPreview] = useState<BackupCommandPreview | null>(null);
@@ -187,10 +192,18 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
   const [progress, setProgress] = useState<BackupProgressEvent | null>(null);
   const [diskSpace, setDiskSpace] = useState<DiskSpaceInfo | null>(null);
   const [confirmRestoreModal, setConfirmRestoreModal] = useState(false);
+  const [completionToast, setCompletionToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [preflight, setPreflight] = useState<{
+    hasBlockingLocks: boolean;
+    blockingLockCount: number;
+    longQueryCount: number;
+    recommendation: string;
+  } | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
 
   // Automation Script Export Modal
   const [showScriptModal, setShowScriptModal] = useState(false);
-  const [scriptOS, setScriptOS] = useState<'windows_ps1' | 'linux_bash'>('windows_ps1');
+  const [scriptOS, setScriptOS] = useState<'windows_ps1' | 'macos_bash' | 'ubuntu_bash' | 'almalinux_bash'>('windows_ps1');
   const [scriptRetention, setScriptRetention] = useState(7);
   const [scriptSha, setScriptSha] = useState(true);
   const [scriptContent, setScriptContent] = useState('');
@@ -211,23 +224,42 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           (c: DBConnectionProfile) => c.engine === 'postgresql' || c.port === 5432,
         ),
       );
-    } catch {}
+    } catch { }
   }, []);
 
+  const latestLogicalDbRef = useRef<string>(logicalReq.database);
+  latestLogicalDbRef.current = logicalReq.database;
+
   const loadStudioMetadata = useCallback(
-    async (dbOverride?: string) => {
-      const targetDB = dbOverride ?? logicalReq.database;
+    async (dbOverride?: string, skipToolchain = false) => {
+      const targetDB = dbOverride !== undefined ? dbOverride : latestLogicalDbRef.current;
       setLoadingCatalog(true);
       const app = (window as any)?.go?.main?.App;
       try {
         const [tc, cat] = await Promise.all([
-          app?.GetPgBackupToolchain ? GetPgBackupToolchain().catch(() => null) : Promise.resolve(null),
+          !skipToolchain && app?.GetPgBackupToolchain ? GetPgBackupToolchain().catch(() => null) : Promise.resolve(null),
           app?.GetPgBackupCatalog ? GetPgBackupCatalog(targetDB).catch(() => null) : Promise.resolve(null),
         ]);
         if (tc) {
           setToolchain(tc);
-          if (tc.hostOs && tc.hostOs !== 'windows') {
-            setScriptOS('linux_bash');
+          if (tc.hostOs === 'darwin') {
+            setScriptOS('macos_bash');
+          } else if (tc.hostOs && tc.hostOs !== 'windows') {
+            setScriptOS('ubuntu_bash');
+          } else if (tc.hostOs === 'windows') {
+            setScriptOS('windows_ps1');
+          }
+          const caps = tc.capabilities;
+          if (caps) {
+            setLogicalReq((prev) => {
+              if (prev.compression === 'zstd' && caps.supportsZstd === false) {
+                return { ...prev, compression: caps.supportsLz4 ? 'lz4' : 'gzip' };
+              }
+              if (prev.compression === 'lz4' && caps.supportsLz4 === false) {
+                return { ...prev, compression: caps.supportsZstd ? 'zstd' : 'gzip' };
+              }
+              return prev;
+            });
           }
         }
         if (cat) {
@@ -236,6 +268,14 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
             ...prev,
             database: prev.database || cat.activeDatabase || 'postgres',
           }));
+          // PG <15 servers don't support server-zstd/server-lz4 in pg_basebackup
+          if (cat.serverVersionNum > 0 && cat.serverVersionNum < 150000) {
+            setPhysicalReq((prev) =>
+              prev.compression === 'server-zstd' || prev.compression === 'server-lz4'
+                ? { ...prev, compression: 'gzip' }
+                : prev,
+            );
+          }
         }
       } finally {
         setLoadingCatalog(false);
@@ -264,6 +304,15 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
       setJobStatus(ev);
       if (ev.status !== 'running') {
         loadJobsAndProfiles();
+        const durSec = ev.durationMs > 0 ? ` (${(ev.durationMs / 1000).toFixed(1)}s)` : '';
+        setCompletionToast({
+          ok: ev.status === 'succeeded',
+          text:
+            ev.status === 'succeeded'
+              ? `${ev.operation.toUpperCase()} succeeded${durSec}${ev.outputPath ? ` → ${ev.outputPath}` : ''}`
+              : `${ev.operation.toUpperCase()} ${ev.status}${ev.errorMessage ? `: ${ev.errorMessage}` : ''}`,
+        });
+        setTimeout(() => setCompletionToast(null), 7000);
       }
     });
     const offProg = rt.EventsOn('pg-backup:progress', (ev: BackupProgressEvent) => {
@@ -341,10 +390,29 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
       database: logicalReq.database,
       mode: logicalReq.mode,
       format: logicalReq.format,
-    })
+      compression: logicalReq.compression,
+      compressionLevel: logicalReq.compressionLevel,
+      parallelJobs: logicalReq.parallelJobs,
+      schemas: logicalReq.schemas,
+      tables: logicalReq.tables,
+    } as any)
       .then((s) => setScriptContent(s))
-      .catch(() => {});
-  }, [showScriptModal, scriptOS, scriptRetention, scriptSha, logicalReq.outputPath, logicalReq.database, logicalReq.mode, logicalReq.format]);
+      .catch(() => { });
+  }, [
+    showScriptModal,
+    scriptOS,
+    scriptRetention,
+    scriptSha,
+    logicalReq.outputPath,
+    logicalReq.database,
+    logicalReq.mode,
+    logicalReq.format,
+    logicalReq.compression,
+    logicalReq.compressionLevel,
+    logicalReq.parallelJobs,
+    logicalReq.schemas,
+    logicalReq.tables,
+  ]);
 
   const handleConfigureBinDir = async () => {
     try {
@@ -378,12 +446,14 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
 
   const handleRunClick = () => {
     if (subTab === 'restore' || subTab === 'clone') {
+      const isProdEnv = liveStatus?.environment?.toLowerCase() === 'prod';
       const isDestructive =
-        subTab === 'clone'
+        isProdEnv ||
+        (subTab === 'clone'
           ? directCloneReq.clean
           : restoreReq.clean ||
-            restoreReq.sourceKind === 'plain_sql' ||
-            restoreReq.targetDatabase === 'postgres';
+          restoreReq.sourceKind === 'plain_sql' ||
+          restoreReq.targetDatabase === 'postgres');
       if (isDestructive) {
         setConfirmRestoreModal(true);
         return;
@@ -395,7 +465,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
   const handleCancel = async () => {
     try {
       await CancelPgBackupJob();
-    } catch {}
+    } catch { }
   };
 
   const actionLabel =
@@ -416,6 +486,8 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
   const actionDisabled =
     isRunning ||
     subTab === 'history' ||
+    subTab === 'sync' ||
+    subTab === 'vault' ||
     (subTab === 'logical' && !logicalReq.outputPath.trim()) ||
     (subTab === 'physical' &&
       physicalReq.operation === 'verify' &&
@@ -461,8 +533,10 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
       {/* Studio Top Bar */}
       <div className="rbac-header">
         <div className="rbac-header-left">
-          <HardDrive size={18} style={{ color: 'var(--accent-cyan)' }} />
-          <h1 className="rbac-title">Backup &amp; Restore Studio</h1>
+          <h1 className="rbac-header-title" style={{ margin: 0, fontSize: 15 }}>
+            <HardDrive size={17} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+            <span>Backup &amp; Restore Studio</span>
+          </h1>
 
           {catalog?.serverVersion && (
             <span className="rbac-stat-pill">Server: PostgreSQL {catalog.serverVersion}</span>
@@ -497,6 +571,24 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           <button
             type="button"
             className="rbac-btn"
+            disabled={preflightLoading}
+            onClick={async () => {
+              setPreflightLoading(true);
+              try {
+                const rep = await CheckPgBackupPreflight(logicalReq.database || 'postgres');
+                setPreflight(rep);
+              } catch { } finally {
+                setPreflightLoading(false);
+              }
+            }}
+            title="Check active pg_locks & long-running queries before running pg_dump"
+          >
+            <CheckCircle2 size={12} />
+            <span>{preflightLoading ? 'Checking…' : 'Pre-Flight Check'}</span>
+          </button>
+          <button
+            type="button"
+            className="rbac-btn"
             onClick={handleConfigureBinDir}
             title="Select PostgreSQL bin/ directory containing pg_dump, pg_restore, pg_basebackup"
           >
@@ -505,15 +597,17 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           </button>
           <button
             type="button"
-            className="rbac-btn"
+            className={`rbac-btn ${loadingCatalog ? 'rbac-btn-reloading' : ''}`}
             disabled={loadingCatalog}
             onClick={() => loadStudioMetadata()}
           >
-            <RefreshCw size={12} />
-            <span>{loadingCatalog ? 'Loading…' : 'Refresh Catalog'}</span>
+            <RefreshCw size={12} className={loadingCatalog ? 'rbac-spin' : ''} />
+            <span>{loadingCatalog ? 'Refreshing…' : 'Refresh Catalog'}</span>
           </button>
         </div>
       </div>
+
+      {loadingCatalog && <div className="rbac-loading-bar" />}
 
       {/* Compatibility Notice Banner */}
       {toolchain && !toolchain.compatible && toolchain.compatibilityWarning && (
@@ -535,6 +629,55 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
         </div>
       )}
 
+      {/* Pre-Flight Readiness & Completion Toast Strip */}
+      {preflight && (
+        <div
+          style={{
+            padding: '6px 16px',
+            background: preflight.hasBlockingLocks ? 'rgba(245, 158, 11, 0.10)' : 'rgba(16, 185, 129, 0.08)',
+            borderBottom: `1px solid ${preflight.hasBlockingLocks ? 'var(--accent-amber)' : 'rgba(16, 185, 129, 0.3)'}`,
+            color: preflight.hasBlockingLocks ? 'var(--accent-amber)' : 'var(--accent-emerald)',
+            fontSize: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexShrink: 0,
+          }}
+        >
+          {preflight.hasBlockingLocks ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+          <span style={{ flex: 1 }}>
+            <strong>Pre-Flight:</strong> {preflight.recommendation}
+            {diskSpace && !diskSpace.sufficient && ` · Warning: Low disk space (${diskSpace.warning || ''})`}
+          </span>
+          <button type="button" className="rbac-btn" style={{ padding: '1px 8px', fontSize: 11 }} onClick={() => setPreflight(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {completionToast && (
+        <div
+          style={{
+            padding: '6px 16px',
+            background: completionToast.ok ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+            borderBottom: `1px solid ${completionToast.ok ? 'var(--accent-emerald)' : 'var(--accent-red)'}`,
+            color: completionToast.ok ? 'var(--accent-emerald)' : 'var(--accent-red)',
+            fontSize: 12,
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexShrink: 0,
+          }}
+        >
+          {completionToast.ok ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+          <span style={{ flex: 1 }}>{completionToast.text}</span>
+          <button type="button" className="rbac-btn" style={{ padding: '1px 8px', fontSize: 11 }} onClick={() => setCompletionToast(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main Split Workspace */}
       <div className="pgb-body">
         <div className="pgb-left-pane">
@@ -542,10 +685,12 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           <div className="rbac-subtab-bar">
             {(
               [
-                { key: 'logical', label: 'Logical & Cluster Backup', icon: <Database size={13} /> },
-                { key: 'physical', label: 'Physical, Incremental & PITR', icon: <HardDrive size={13} /> },
-                { key: 'clone', label: 'Direct Clone (Zero-Disk)', icon: <ArrowRightLeft size={13} /> },
-                { key: 'restore', label: 'Restore & TOC Inspector', icon: <RotateCcw size={13} /> },
+                { key: 'logical', label: 'Logical Backup', icon: <Database size={13} /> },
+                { key: 'physical', label: 'Physical & PITR', icon: <HardDrive size={13} /> },
+                { key: 'clone', label: 'Direct Clone', icon: <ArrowRightLeft size={13} /> },
+                { key: 'restore', label: 'Restore & TOC', icon: <RotateCcw size={13} /> },
+                { key: 'sync', label: 'Replication & Sync', icon: <RefreshCw size={13} /> },
+                { key: 'vault', label: 'Vault & Schedules', icon: <Save size={13} /> },
                 {
                   key: 'history',
                   label: 'Job History',
@@ -585,7 +730,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                     tables: [],
                     tablespaces: [],
                   }));
-                  loadStudioMetadata(db);
+                  loadStudioMetadata(db, true);
                 }}
                 catalog={catalog}
                 toolchain={toolchain}
@@ -605,7 +750,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                   try {
                     const parsed = JSON.parse(prof.payloadJson);
                     setLogicalReq((prev) => ({ ...prev, ...parsed }));
-                  } catch {}
+                  } catch { }
                 }}
                 onDeleteProfile={async (id) => {
                   await DeletePgBackupProfile(id);
@@ -613,6 +758,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                 }}
                 onOpenScriptModal={() => setShowScriptModal(true)}
                 diskSpace={diskSpace}
+                sshTunneled={Boolean(liveStatus?.sshTunneled)}
               />
             )}
 
@@ -622,6 +768,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                 onChange={setPhysicalReq}
                 catalog={catalog}
                 toolchain={toolchain}
+                sshTunneled={Boolean(liveStatus?.sshTunneled)}
               />
             )}
 
@@ -640,6 +787,28 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                 onChange={setRestoreReq}
                 catalog={catalog}
                 toolchain={toolchain}
+                sshTunneled={Boolean(liveStatus?.sshTunneled)}
+                environment={liveStatus?.environment}
+              />
+            )}
+
+            {subTab === 'sync' && (
+              <DbSyncPanel
+                catalog={catalog}
+                activeDatabase={liveStatus?.databaseName || logicalReq.database}
+                savedPgProfiles={savedPgProfiles}
+              />
+            )}
+
+            {subTab === 'vault' && (
+              <VaultSchedulePanel
+                catalog={catalog}
+                activeDatabase={liveStatus?.databaseName || logicalReq.database}
+                sshTunneled={Boolean(liveStatus?.sshTunneled)}
+                onRestoreFromPath={(path, kind) => {
+                  setRestoreReq((prev) => ({ ...prev, sourcePath: path, sourceKind: kind }));
+                  setSubTab('restore');
+                }}
               />
             )}
 
@@ -651,7 +820,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                   await DeletePgBackupJob(id);
                   loadJobsAndProfiles();
                 }}
-                onOpenFolder={(p) => OpenBackupFolderInOS(p).catch(() => {})}
+                onOpenFolder={(p) => OpenBackupFolderInOS(p).catch(() => { })}
                 onRestoreFromPath={(path, format, mode) => {
                   const kind =
                     mode === 'multi_db'
@@ -686,7 +855,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           onCancel={handleCancel}
           onClearLogs={() => setLogs([])}
           onRefreshPreview={refreshPreview}
-          onOpenFolder={(p) => OpenBackupFolderInOS(p).catch(() => {})}
+          onOpenFolder={(p) => OpenBackupFolderInOS(p).catch(() => { })}
         />
       </div>
 
@@ -700,7 +869,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                Export Scheduled Backup Script (Windows / Ubuntu / AlmaLinux)
+                Export Scheduled Backup Script (Windows / macOS / Ubuntu / AlmaLinux 10)
               </h3>
               <button type="button" className="rbac-btn" onClick={() => setShowScriptModal(false)}>Close</button>
             </div>
@@ -711,8 +880,10 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                 value={scriptOS}
                 onChange={(e) => setScriptOS(e.target.value as any)}
               >
-                <option value="windows_ps1">Windows PowerShell (.ps1 + Task Scheduler)</option>
-                <option value="linux_bash">Ubuntu / AlmaLinux / RHEL Bash (.sh + Cron)</option>
+                <option value="windows_ps1">Windows (PowerShell .ps1 + Task Scheduler)</option>
+                <option value="macos_bash">macOS (Bash .sh + shasum / launchd / Cron)</option>
+                <option value="ubuntu_bash">Ubuntu / Debian (Bash .sh + sha256sum / Cron)</option>
+                <option value="almalinux_bash">AlmaLinux 10 / RHEL (Bash .sh + sha256sum / Cron)</option>
               </select>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                 <span>Retention (days):</span>
@@ -755,7 +926,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                 type="button"
                 className="rbac-btn rbac-btn-primary"
                 onClick={async () => {
-                  const ext = scriptOS === 'linux_bash' ? 'sh' : 'ps1';
+                  const ext = scriptOS === 'windows_ps1' ? 'ps1' : 'sh';
                   await SavePgBackupScriptFile(`backup_${logicalReq.database || 'pg'}.${ext}`, scriptContent);
                 }}
               >

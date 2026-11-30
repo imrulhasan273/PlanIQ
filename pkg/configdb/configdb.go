@@ -2,6 +2,7 @@ package configdb
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -168,6 +169,28 @@ func GetDB() (*Store, error) {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);
+
+		CREATE TABLE IF NOT EXISTS ssh_custom_commands (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			command TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS sql_scratchpad_items (
+			id TEXT PRIMARY KEY,
+			kind TEXT NOT NULL,
+			title TEXT NOT NULL,
+			engine TEXT NOT NULL,
+			sql_text TEXT NOT NULL,
+			database_name TEXT DEFAULT '',
+			duration_ms INTEGER DEFAULT 0,
+			row_count INTEGER DEFAULT 0,
+			pinned INTEGER DEFAULT 0,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
 		`
 		if _, err := db.Exec(createSQL); err != nil {
 			initErr = fmt.Errorf("failed to init config db tables: %w", err)
@@ -178,6 +201,8 @@ func GetDB() (*Store, error) {
 		_, _ = db.Exec(`ALTER TABLE db_connections ADD COLUMN engine TEXT NOT NULL DEFAULT 'sqlserver';`)
 		_, _ = db.Exec(`ALTER TABLE db_connections ADD COLUMN allow_rbac_write INTEGER NOT NULL DEFAULT 0;`)
 		_, _ = db.Exec(`ALTER TABLE db_connections ADD COLUMN allow_backup_restore INTEGER NOT NULL DEFAULT 0;`)
+		_, _ = db.Exec(`ALTER TABLE db_connections ADD COLUMN ssh_tunnel_json TEXT NOT NULL DEFAULT '';`)
+		_, _ = db.Exec(`ALTER TABLE db_connections ADD COLUMN environment TEXT NOT NULL DEFAULT '';`)
 
 		// Purge any legacy demo mock connection from SQLite
 		_, _ = db.Exec(`DELETE FROM db_connections WHERE id = 'conn_demo_prod' OR auth_type = 'demo' OR server = 'demo';`)
@@ -268,26 +293,42 @@ func (s *Store) SetRadarPagePolling(pageID string, enabled bool) error {
 	return err
 }
 
+// SSHTunnelConfig stores SSH bastion/tunnel settings for a saved connection profile.
+type SSHTunnelConfig struct {
+	Enabled        bool   `json:"enabled"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	Username       string `json:"username"`
+	AuthType       string `json:"authType"`
+	PrivateKeyPath string `json:"privateKeyPath,omitempty"`
+	Passphrase     string `json:"passphrase,omitempty"`
+	Password       string `json:"password,omitempty"`
+	StrictHostKey  bool   `json:"strictHostKey,omitempty"`
+	AllowConsole   bool   `json:"allowConsole,omitempty"`
+}
+
 // DBConnectionProfile represents a saved database connection profile in SQLite
 type DBConnectionProfile struct {
-	ID                     string `json:"id"`
-	Name                   string `json:"name"`
-	Server                 string `json:"server"`
-	Port                   int    `json:"port"`
-	Database               string `json:"database"`
-	AuthType               string `json:"authType"`
-	Username               string `json:"username"`
-	Password               string `json:"password"`
-	Encrypt                bool   `json:"encrypt"`
-	TrustServerCertificate bool   `json:"trustServerCertificate"`
-	ApplicationIntent      string `json:"applicationIntent"`
-	TimeoutSeconds         int    `json:"timeoutSeconds"`
-	IsDefault              bool   `json:"isDefault"`
-	Engine                 string `json:"engine"`
-	AllowRbacWrite         bool   `json:"allowRbacWrite"`
-	AllowBackupRestore     bool   `json:"allowBackupRestore"`
-	CreatedAt              string `json:"createdAt"`
-	UpdatedAt              string `json:"updatedAt"`
+	ID                     string           `json:"id"`
+	Name                   string           `json:"name"`
+	Server                 string           `json:"server"`
+	Port                   int              `json:"port"`
+	Database               string           `json:"database"`
+	AuthType               string           `json:"authType"`
+	Username               string           `json:"username"`
+	Password               string           `json:"password"`
+	Encrypt                bool             `json:"encrypt"`
+	TrustServerCertificate bool             `json:"trustServerCertificate"`
+	ApplicationIntent      string           `json:"applicationIntent"`
+	TimeoutSeconds         int              `json:"timeoutSeconds"`
+	IsDefault              bool             `json:"isDefault"`
+	Engine                 string           `json:"engine"`
+	AllowRbacWrite         bool             `json:"allowRbacWrite"`
+	AllowBackupRestore     bool             `json:"allowBackupRestore"`
+	Environment            string           `json:"environment,omitempty"`
+	SSHTunnel              *SSHTunnelConfig `json:"sshTunnel,omitempty"`
+	CreatedAt              string           `json:"createdAt"`
+	UpdatedAt              string           `json:"updatedAt"`
 }
 
 // GetDBConnections returns all saved connection profiles ordered by is_default DESC, updated_at DESC
@@ -298,7 +339,8 @@ func (s *Store) GetDBConnections() ([]DBConnectionProfile, error) {
 	rows, err := s.db.Query(`
 		SELECT id, name, server, port, database_name, auth_type, username, password,
 		       encrypt, trust_server_certificate, application_intent, timeout_seconds,
-		       is_default, COALESCE(engine, 'sqlserver'), COALESCE(allow_rbac_write, 0), COALESCE(allow_backup_restore, 0), created_at, updated_at
+		       is_default, COALESCE(engine, 'sqlserver'), COALESCE(allow_rbac_write, 0), COALESCE(allow_backup_restore, 0),
+		       COALESCE(ssh_tunnel_json, ''), COALESCE(environment, ''), created_at, updated_at
 		FROM db_connections
 		ORDER BY is_default DESC, updated_at DESC;
 	`)
@@ -311,10 +353,11 @@ func (s *Store) GetDBConnections() ([]DBConnectionProfile, error) {
 	for rows.Next() {
 		var p DBConnectionProfile
 		var encInt, trustInt, defInt, allowRbacInt, allowBackupInt int
+		var sshEnc string
 		if err := rows.Scan(
 			&p.ID, &p.Name, &p.Server, &p.Port, &p.Database, &p.AuthType,
 			&p.Username, &p.Password, &encInt, &trustInt, &p.ApplicationIntent,
-			&p.TimeoutSeconds, &defInt, &p.Engine, &allowRbacInt, &allowBackupInt, &p.CreatedAt, &p.UpdatedAt,
+			&p.TimeoutSeconds, &defInt, &p.Engine, &allowRbacInt, &allowBackupInt, &sshEnc, &p.Environment, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			continue
 		}
@@ -325,6 +368,14 @@ func (s *Store) GetDBConnections() ([]DBConnectionProfile, error) {
 		p.AllowBackupRestore = (allowBackupInt == 1)
 		if decrypted, decErr := decryptSecret(s.secretKey, p.Password); decErr == nil {
 			p.Password = decrypted
+		}
+		if sshEnc != "" {
+			if rawJSON, decErr := decryptSecret(s.secretKey, sshEnc); decErr == nil && rawJSON != "" {
+				var tun SSHTunnelConfig
+				if json.Unmarshal([]byte(rawJSON), &tun) == nil {
+					p.SSHTunnel = &tun
+				}
+			}
 		}
 		list = append(list, p)
 	}
@@ -402,12 +453,21 @@ func (s *Store) SaveDBConnection(p DBConnectionProfile) (*DBConnectionProfile, e
 		return nil, fmt.Errorf("failed to encrypt connection password: %w", err)
 	}
 
+	encSSH := ""
+	if p.SSHTunnel != nil {
+		if rawBytes, mErr := json.Marshal(p.SSHTunnel); mErr == nil {
+			if enc, eErr := encryptSecret(s.secretKey, string(rawBytes)); eErr == nil {
+				encSSH = enc
+			}
+		}
+	}
+
 	stmt := `
 	INSERT INTO db_connections (
 		id, name, server, port, database_name, auth_type, username, password,
 		encrypt, trust_server_certificate, application_intent, timeout_seconds,
-		is_default, engine, allow_rbac_write, allow_backup_restore, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		is_default, engine, allow_rbac_write, allow_backup_restore, ssh_tunnel_json, environment, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		name = excluded.name,
 		server = excluded.server,
@@ -424,12 +484,14 @@ func (s *Store) SaveDBConnection(p DBConnectionProfile) (*DBConnectionProfile, e
 		engine = excluded.engine,
 		allow_rbac_write = excluded.allow_rbac_write,
 		allow_backup_restore = excluded.allow_backup_restore,
+		ssh_tunnel_json = excluded.ssh_tunnel_json,
+		environment = excluded.environment,
 		updated_at = excluded.updated_at;
 	`
 	_, err = s.db.Exec(stmt,
 		p.ID, p.Name, p.Server, p.Port, p.Database, p.AuthType,
 		p.Username, encPassword, encInt, trustInt, p.ApplicationIntent,
-		p.TimeoutSeconds, defInt, p.Engine, allowRbacInt, allowBackupInt, p.CreatedAt, p.UpdatedAt,
+		p.TimeoutSeconds, defInt, p.Engine, allowRbacInt, allowBackupInt, encSSH, p.Environment, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to save connection profile: %w", err)
@@ -940,6 +1002,217 @@ func (s *Store) DeleteBackupProfile(id string) error {
 	_, err := s.db.Exec(`DELETE FROM pg_backup_profiles WHERE id = ?;`, id)
 	return err
 }
+
+// SSHCustomCommand represents a user-saved shell command or multi-line script for the DBA SSH Console.
+type SSHCustomCommand struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Command   string `json:"command"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// GetSSHCustomCommands returns all saved SSH custom commands, seeding defaults if empty.
+func (s *Store) GetSSHCustomCommands() ([]SSHCustomCommand, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var cnt int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ssh_custom_commands;`).Scan(&cnt)
+	if cnt == 0 {
+		now := time.Now().UTC().Format(time.RFC3339)
+		starters := []SSHCustomCommand{
+			{ID: "cmd_pg_status", Name: "PG Service Status", Command: "systemctl status postgresql --no-pager"},
+			{ID: "cmd_disk_df", Name: "Disk Usage", Command: "df -h"},
+			{ID: "cmd_pg_logs", Name: "PG Recent Logs", Command: "tail -n 60 /var/log/postgresql/*.log"},
+			{ID: "cmd_mem_free", Name: "Memory & Load", Command: "free -h && uptime"},
+		}
+		for _, sc := range starters {
+			_, _ = s.db.Exec(
+				`INSERT OR IGNORE INTO ssh_custom_commands (id, name, command, created_at, updated_at) VALUES (?, ?, ?, ?, ?);`,
+				sc.ID, sc.Name, sc.Command, now, now,
+			)
+		}
+	}
+
+	rows, err := s.db.Query(`SELECT id, name, command, created_at, updated_at FROM ssh_custom_commands ORDER BY created_at ASC, name ASC;`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SSHCustomCommand
+	for rows.Next() {
+		var item SSHCustomCommand
+		if err := rows.Scan(&item.ID, &item.Name, &item.Command, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// SaveSSHCustomCommand inserts or updates a custom SSH console command in SQLite.
+func (s *Store) SaveSSHCustomCommand(cmd SSHCustomCommand) (*SSHCustomCommand, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if strings.TrimSpace(cmd.ID) == "" {
+		cmd.ID = fmt.Sprintf("cmd_%d", time.Now().UnixNano())
+	}
+	if strings.TrimSpace(cmd.CreatedAt) == "" {
+		cmd.CreatedAt = now
+	}
+	cmd.UpdatedAt = now
+
+	_, err := s.db.Exec(`
+		INSERT INTO ssh_custom_commands (id, name, command, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			command = excluded.command,
+			updated_at = excluded.updated_at;
+	`, cmd.ID, cmd.Name, cmd.Command, cmd.CreatedAt, cmd.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &cmd, nil
+}
+
+// DeleteSSHCustomCommand removes a saved SSH custom command by ID.
+func (s *Store) DeleteSSHCustomCommand(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Exec(`DELETE FROM ssh_custom_commands WHERE id = ?;`, id)
+	return err
+}
+
+// SqlScratchpadItem represents a saved SQL snippet or auto-logged query history item.
+type SqlScratchpadItem struct {
+	ID           string `json:"id"`
+	Kind         string `json:"kind"` // "history" | "snippet"
+	Title        string `json:"title"`
+	Engine       string `json:"engine"`
+	SqlText      string `json:"sqlText"`
+	DatabaseName string `json:"databaseName"`
+	DurationMs   int64  `json:"durationMs"`
+	RowCount     int    `json:"rowCount"`
+	Pinned       bool   `json:"pinned"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
+}
+
+// GetSqlScratchpadItems returns saved snippets or query history ordered newest first.
+func (s *Store) GetSqlScratchpadItems(kind string, limit int) ([]SqlScratchpadItem, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(kind) != "" {
+		rows, err = s.db.Query(`
+			SELECT id, kind, title, engine, sql_text, database_name, duration_ms, row_count, pinned, created_at, updated_at
+			FROM sql_scratchpad_items
+			WHERE kind = ?
+			ORDER BY pinned DESC, updated_at DESC
+			LIMIT ?;
+		`, kind, limit)
+	} else {
+		rows, err = s.db.Query(`
+			SELECT id, kind, title, engine, sql_text, database_name, duration_ms, row_count, pinned, created_at, updated_at
+			FROM sql_scratchpad_items
+			ORDER BY pinned DESC, updated_at DESC
+			LIMIT ?;
+		`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SqlScratchpadItem
+	for rows.Next() {
+		var item SqlScratchpadItem
+		var pinnedInt int
+		if err := rows.Scan(
+			&item.ID, &item.Kind, &item.Title, &item.Engine, &item.SqlText,
+			&item.DatabaseName, &item.DurationMs, &item.RowCount, &pinnedInt,
+			&item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+			continue
+		}
+		item.Pinned = pinnedInt != 0
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// SaveSqlScratchpadItem inserts or updates a snippet or history entry in SQLite.
+func (s *Store) SaveSqlScratchpadItem(item SqlScratchpadItem) (*SqlScratchpadItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if strings.TrimSpace(item.ID) == "" {
+		item.ID = fmt.Sprintf("sql_%d", time.Now().UnixNano())
+	}
+	if strings.TrimSpace(item.Kind) == "" {
+		item.Kind = "snippet"
+	}
+	if strings.TrimSpace(item.CreatedAt) == "" {
+		item.CreatedAt = now
+	}
+	item.UpdatedAt = now
+	pinnedInt := 0
+	if item.Pinned {
+		pinnedInt = 1
+	}
+
+	_, err := s.db.Exec(`
+		INSERT INTO sql_scratchpad_items (
+			id, kind, title, engine, sql_text, database_name, duration_ms, row_count, pinned, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			kind = excluded.kind,
+			title = excluded.title,
+			engine = excluded.engine,
+			sql_text = excluded.sql_text,
+			database_name = excluded.database_name,
+			duration_ms = excluded.duration_ms,
+			row_count = excluded.row_count,
+			pinned = excluded.pinned,
+			updated_at = excluded.updated_at;
+	`, item.ID, item.Kind, item.Title, item.Engine, item.SqlText, item.DatabaseName, item.DurationMs, item.RowCount, pinnedInt, item.CreatedAt, item.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+
+	if item.Kind == "history" {
+		_, _ = s.db.Exec(`
+			DELETE FROM sql_scratchpad_items
+			WHERE kind = 'history' AND pinned = 0 AND id NOT IN (
+				SELECT id FROM sql_scratchpad_items WHERE kind = 'history' ORDER BY updated_at DESC LIMIT 100
+			);
+		`)
+	}
+	return &item, nil
+}
+
+// DeleteSqlScratchpadItem deletes a snippet or history entry by ID.
+func (s *Store) DeleteSqlScratchpadItem(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Exec(`DELETE FROM sql_scratchpad_items WHERE id = ?;`, id)
+	return err
+}
+
+
 
 
 

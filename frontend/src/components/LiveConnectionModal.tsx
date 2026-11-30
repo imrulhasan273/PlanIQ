@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ConnectionConfig, ConnectionStatus, DBConnectionProfile } from '../types/livedb';
+import { SSHTunnelForm } from './SSHTunnelForm';
 import { ConnectLiveDB, DisconnectLiveDB, GetSavedDBConnections, SaveDBConnection } from '../../wailsjs/go/main/App';
 
 interface LiveConnectionModalProps {
@@ -113,6 +114,8 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
       timeoutSeconds: Number(found.timeoutSeconds) || 4,
       allowRbacWrite: Boolean(found.allowRbacWrite),
       allowBackupRestore: Boolean(found.allowBackupRestore),
+      environment: found.environment || '',
+      sshTunnel: found.sshTunnel,
     });
     if (!silent) {
       setErrorMsg(null);
@@ -177,6 +180,8 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
         engine: targetEngine,
         allowRbacWrite: Boolean(config.allowRbacWrite),
         allowBackupRestore: Boolean(config.allowBackupRestore),
+        environment: config.environment || '',
+        sshTunnel: config.sshTunnel,
         createdAt: '',
         updatedAt: '',
       } as any);
@@ -254,11 +259,18 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-container glass-panel"
-        style={{ maxWidth: '580px', width: '92%' }}
+        style={{
+          maxWidth: '580px',
+          width: '92%',
+          maxHeight: '88vh',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="modal-header">
+        <div className="modal-header" style={{ flexShrink: 0, padding: '14px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div
               style={{
@@ -296,7 +308,18 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="modal-body" style={{ padding: '18px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div
+          className="modal-body"
+          style={{
+            padding: '14px 20px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+          }}
+        >
           {/* Active status banner if connected */}
           {status && status.connected ? (
             <div
@@ -437,7 +460,7 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
           </div>
 
           {/* Connection Form */}
-          <div style={{ display: 'grid', gridTemplateColumns: '3fr 1fr', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2.5fr 1fr 1fr', gap: '12px' }}>
             <div className="form-group" style={{ margin: 0 }}>
               <label style={{ fontSize: '11.5px', color: '#cbd5e1', marginBottom: '4px', display: 'block' }}>
                 Server Host / Instance
@@ -464,6 +487,22 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
                   handleSaveConfig({ ...config, port: nextPort });
                 }}
               />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '11.5px', color: '#cbd5e1', marginBottom: '4px', display: 'block' }}>
+                Environment
+              </label>
+              <select
+                className="form-input"
+                value={config.environment || ''}
+                onChange={(e) => handleSaveConfig({ ...config, environment: e.target.value })}
+              >
+                <option value="">None</option>
+                <option value="prod">PROD</option>
+                <option value="stg">STG</option>
+                <option value="dev">DEV</option>
+                <option value="qa">QA</option>
+              </select>
             </div>
           </div>
 
@@ -584,6 +623,15 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
             )}
           </div>
 
+          <SSHTunnelForm
+            compact
+            value={config.sshTunnel}
+            onChange={(sshTunnel) => handleSaveConfig({ ...config, sshTunnel })}
+            dbHost={config.server}
+            dbPort={Number(config.port) || (isPg ? 5432 : 1433)}
+            dbEngine={modalEngine}
+          />
+
           {/* Strict Read-Only & Zero-Lock Enforcement Note */}
           <div
             style={{
@@ -654,7 +702,7 @@ export const LiveConnectionModal: React.FC<LiveConnectionModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+        <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', flexShrink: 0, padding: '12px 20px' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isLoading}>
             Cancel
           </button>

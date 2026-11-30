@@ -14,6 +14,9 @@ import { ConnectionsTab } from './components/ConnectionsTab';
 import { PgSecurityRbacTab } from './components/pg/PgSecurityRbacTab';
 import { PgBackupRestoreTab } from './components/pg/PgBackupRestoreTab';
 import { LiveConnectionModal } from './components/LiveConnectionModal';
+import { SSHConsoleDrawer } from './components/SSHConsoleDrawer';
+import { SchemaDiffTab } from './components/SchemaDiffTab';
+import { SqlScratchpadTab } from './components/SqlScratchpadTab';
 import { PasteModal } from './components/PasteModal';
 import { AISettingsModal } from './components/AISettingsModal';
 import { PgOverviewTab } from './components/pg/PgOverviewTab';
@@ -57,7 +60,9 @@ export type TabType =
   | 'liveradar'
   | 'connections'
   | 'security-rbac'
-  | 'backup-restore';
+  | 'backup-restore'
+  | 'schemadiff'
+  | 'scratchpad';
 
 export function App() {
   const [plan, setPlan] = useState<PlanAnalysis | null>(null);
@@ -71,6 +76,8 @@ export function App() {
   const [isPasteOpen, setIsPasteOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isLiveConnOpen, setIsLiveConnOpen] = useState<boolean>(false);
+  const [isSshConsoleOpen, setIsSshConsoleOpen] = useState<boolean>(false);
+  const [sshConsoleHeight, setSshConsoleHeight] = useState<number>(300);
   const [liveStatus, setLiveStatus] = useState<ConnectionStatus | null>(null);
   const [deadlockGraphs, setDeadlockGraphs] = useState<DeadlockGraph[]>([]);
   const [windowsUser, setWindowsUser] = useState<WindowsUserInfo | null>(null);
@@ -117,10 +124,16 @@ export function App() {
     }
   };
 
-  const handleApplyRbacDDL = async (ddl: string) => {
-    if (!(window as any)?.go?.main?.App?.ExecutePgRbacScript) return;
-    const { ExecutePgRbacScript } = await import('../wailsjs/go/main/App');
-    await ExecutePgRbacScript(ddl);
+  const handleApplyRbacDDL = async (ddl: string, mode: 'local' | 'remote_ssh' = 'local') => {
+    const appBridge = (window as any)?.go?.main?.App;
+    if (appBridge?.ExecutePgRbacScriptWithMode) {
+      await appBridge.ExecutePgRbacScriptWithMode(ddl, mode);
+    } else if (appBridge?.ExecutePgRbacScript) {
+      const { ExecutePgRbacScript } = await import('../wailsjs/go/main/App');
+      await ExecutePgRbacScript(ddl);
+    } else {
+      return;
+    }
     await handleLoadRbacOverview();
   };
   const [selectedEngine, setSelectedEngine] = useState<'sqlserver' | 'postgresql'>(() => {
@@ -448,10 +461,15 @@ export function App() {
     setActiveTab(targetTab);
   };
 
+  const isSshConsoleVisible =
+    isSshConsoleOpen &&
+    Boolean(liveStatus?.connected && liveStatus?.sshTunneled && liveStatus?.allowSshConsole);
+
   return (
     <div
       id="app-root"
       className={`app-container${isDark ? '' : ' light-theme'}`}
+      style={{ ['--ssh-console-height' as any]: isSshConsoleVisible ? `${sshConsoleHeight}px` : '0px' }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -494,6 +512,9 @@ export function App() {
         isLoading={isLoading}
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
+        isSshConsoleOpen={isSshConsoleOpen}
+        onToggleSshConsole={() => setIsSshConsoleOpen((prev) => !prev)}
+        onLiveStatusChange={(st) => setLiveStatus(st)}
       />
 
       {/* Main Content Area */}
@@ -525,6 +546,7 @@ export function App() {
               isAuditing={rbacAuditing}
               isConnected={Boolean(liveStatus?.connected)}
               allowRbacWrite={Boolean(liveStatus?.allowRbacWrite)}
+              sshTunneled={Boolean(liveStatus?.sshTunneled)}
               activeDatabase={liveStatus?.databaseName}
               error={rbacError}
               pollingToggle={null}
@@ -553,6 +575,23 @@ export function App() {
                 setActiveTab('liveradar');
               }}
               onNavigateToRadar={() => setActiveTab('liveradar')}
+            />
+          </ErrorBoundary>
+        ) : activeTab === 'schemadiff' ? (
+          <ErrorBoundary onReset={() => setActiveTab('overview')}>
+            <SchemaDiffTab />
+          </ErrorBoundary>
+        ) : activeTab === 'scratchpad' ? (
+          <ErrorBoundary onReset={() => setActiveTab('overview')}>
+            <SqlScratchpadTab
+              liveStatus={liveStatus}
+              engine={selectedEngine}
+              isDark={isDark}
+              onVisualizePlan={async (content, name) => {
+                await handleParseManual(content, name);
+                setActiveTab('visualizer');
+              }}
+              onOpenConnections={() => setActiveTab('connections')}
             />
           </ErrorBoundary>
         ) : activeTab === 'liveradar' ? (
@@ -858,6 +897,14 @@ export function App() {
         onStatusChange={(st) => setLiveStatus(st)}
         defaultUsername={windowsUser?.username}
         onOpenConnectionsTab={() => setActiveTab('connections')}
+      />
+
+      <SSHConsoleDrawer
+        isOpen={isSshConsoleVisible}
+        onClose={() => setIsSshConsoleOpen(false)}
+        sshTarget={liveStatus?.sshTarget}
+        height={sshConsoleHeight}
+        onHeightChange={setSshConsoleHeight}
       />
     </div>
   );

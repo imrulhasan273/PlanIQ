@@ -8,6 +8,26 @@
 </head>
 <body>
 <div id="root"></div>
+<script>
+  (function () {
+    function showFatal(msg) {
+      var root = document.getElementById('root');
+      if (!root || root.childElementCount > 0) return;
+      root.innerHTML =
+        '<div style="min-height:100vh;background:#0f172a;color:#f8fafc;padding:28px;font-family:ui-monospace,Menlo,monospace;">' +
+        '<h2 style="color:#fda4af;margin:0 0 10px 0;">PlanIQ Startup Error</h2>' +
+        '<pre style="white-space:pre-wrap;color:#e2e8f0;background:#020617;padding:14px;border-radius:8px;border:1px solid rgba(244,63,94,0.4);">' +
+        String(msg).replace(/</g, '&lt;') +
+        '</pre></div>';
+    }
+    window.addEventListener('error', function (e) {
+      showFatal((e && (e.error && e.error.stack || e.message)) || 'Unknown script error');
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      showFatal((e && e.reason && (e.reason.stack || e.reason.message)) || String(e && e.reason));
+    });
+  })();
+</script>
 <script src="./src/main.tsx" type="module"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ import { RoleTree } from './rbac/RoleTree';
 import { RbacWorkspace } from './rbac/RbacWorkspace';
 import { LiveDDLPanel } from './rbac/LiveDDLPanel';
 import { CreateRoleModal } from './rbac/modals/CreateRoleModal';
+import { SetPgRbacTargetDatabase } from '../../../wailsjs/go/main/App';
 import './rbac/rbac.css';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -30,12 +31,13 @@ interface PgSecurityRbacTabProps {
   isAuditing: boolean;
   isConnected: boolean;
   allowRbacWrite?: boolean;
+  sshTunneled?: boolean;
   activeDatabase?: string;
   error: string | null;
   pollingToggle: React.ReactNode;
   onRefresh: () => void;
   onRunAudit: () => void;
-  onApplyDDL: (ddl: string) => Promise<void>;
+  onApplyDDL: (ddl: string, mode?: 'local' | 'remote_ssh') => Promise<void>;
   onOpenConnections?: () => void;
 }
 
@@ -65,6 +67,7 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
   isAuditing,
   isConnected,
   allowRbacWrite = false,
+  sshTunneled = false,
   activeDatabase,
   error,
   pollingToggle,
@@ -78,15 +81,53 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
   const [globalSearch, setGlobalSearch] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const [showCreateRole, setShowCreateRole] = useState(false);
+  const [targetDb, setTargetDb] = useState<string>(activeDatabase || 'postgres');
+  const [switchingDb, setSwitchingDb] = useState(false);
+  const [dbSwitchErr, setDbSwitchErr] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (activeDatabase && !targetDb) {
+      setTargetDb(activeDatabase);
+    }
+  }, [activeDatabase, targetDb]);
+
+  const availableDbs = React.useMemo(() => {
+    const list = overview?.catalog?.databases ?? [];
+    if (targetDb && !list.includes(targetDb)) {
+      return [targetDb, ...list];
+    }
+    return list;
+  }, [overview?.catalog?.databases, targetDb]);
+
+  const handleTargetDbChange = async (nextDb: string) => {
+    if (!nextDb || nextDb === targetDb) return;
+    setSwitchingDb(true);
+    setDbSwitchErr(null);
+    try {
+      await SetPgRbacTargetDatabase(nextDb);
+      setTargetDb(nextDb);
+      setPendingOps([]);
+      onRefresh();
+      setRefreshKey((k) => k + 1);
+    } catch (e: any) {
+      setDbSwitchErr(e?.message || String(e));
+    } finally {
+      setSwitchingDb(false);
+    }
+  };
 
   const activeSelectedRole = React.useMemo(() => {
-    if (!selectedRole) return null;
-    return overview?.roles?.find((r) => r.oid === selectedRole.oid) ?? selectedRole;
+    if (selectedRole) {
+      return overview?.roles?.find((r) => r.oid === selectedRole.oid) ?? selectedRole;
+    }
+    const roles = overview?.roles ?? [];
+    if (roles.length === 0) return null;
+    return roles.find((r) => r.canLogin && !r.isSuperuser) ?? roles.find((r) => r.canLogin) ?? roles[0];
   }, [overview?.roles, selectedRole]);
 
   const handleApplyDDLWithRefresh = useCallback(
-    async (ddl: string) => {
-      await onApplyDDL(ddl);
+    async (ddl: string, mode?: 'local' | 'remote_ssh') => {
+      await onApplyDDL(ddl, mode);
       setRefreshKey((k) => k + 1);
     },
     [onApplyDDL],
@@ -396,11 +437,45 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
 
         <div className="rbac-spacer" />
 
+        {/* Target Database Selector (scopes Schemas, Tables, Sequences, Functions, Default Privs, RLS) */}
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '2px 8px',
+            borderRadius: 7,
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            background: 'rgba(56, 189, 248, 0.08)',
+          }}
+          title="Select target database for Schemas, Tables, Sequences, Functions, Default Privileges, and RLS Policies"
+        >
+          <Database size={12} color="#38bdf8" />
+          <span style={{ fontSize: 10.5, fontWeight: 700, color: '#94a3b8', whiteSpace: 'nowrap' }}>TARGET DB</span>
+          <select
+            className="rbac-select rbac-mono"
+            style={{ minHeight: 25, height: 25, fontSize: 11.5, minWidth: 130, border: 'none', background: 'transparent', padding: '0 4px' }}
+            value={targetDb}
+            disabled={switchingDb || availableDbs.length === 0}
+            onChange={(e) => handleTargetDbChange(e.target.value)}
+          >
+            {availableDbs.length === 0 ? (
+              <option value={targetDb}>{targetDb}</option>
+            ) : (
+              availableDbs.map((dbName) => (
+                <option key={dbName} value={dbName}>
+                  {dbName}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
         <div className="rbac-search-wrap">
           <Search size={13} className="rbac-search-icon" />
           <input
             className="rbac-input with-icon"
-            style={{ width: 190 }}
+            style={{ width: 190, minHeight: 31, height: 31 }}
             placeholder="Search roles, objects…"
             value={globalSearch}
             onChange={(e) => setGlobalSearch(e.target.value)}
@@ -423,6 +498,7 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
 
         <select
           className="rbac-select"
+          style={{ minHeight: 31, height: 31, minWidth: 112 }}
           value=""
           title="Export RBAC & Audit Compliance Snapshot"
           onChange={(e) => {
@@ -440,7 +516,11 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
 
         {pollingToggle}
 
-        <button onClick={handleRefreshAll} className="rbac-icon-btn" title="Refresh RBAC overview">
+        <button
+          onClick={handleRefreshAll}
+          className={`rbac-icon-btn ${isLoading ? 'rbac-btn-reloading' : ''}`}
+          title="Refresh RBAC overview"
+        >
           <RefreshCw size={14} className={isLoading ? 'rbac-spin' : ''} />
         </button>
       </div>
@@ -458,12 +538,18 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
         </aside>
 
         <section className="rbac-workspace">
+          {dbSwitchErr && (
+            <div className="ssh-test-feedback err" style={{ margin: '8px 14px 0' }}>
+              <AlertTriangle size={13} />
+              <span>Failed to switch RBAC target database: {dbSwitchErr}</span>
+            </div>
+          )}
           {activeSelectedRole ? (
             <RbacWorkspace
               role={activeSelectedRole}
               overview={overview}
               auditFindings={auditFindings}
-              activeDatabase={activeDatabase}
+              activeDatabase={targetDb || activeDatabase}
               onAddOp={handleAddOp}
               pendingOps={pendingOps}
               globalSearch={globalSearch}
@@ -478,7 +564,9 @@ export const PgSecurityRbacTab: React.FC<PgSecurityRbacTabProps> = ({
           <LiveDDLPanel
             ops={pendingOps}
             roleName={activeSelectedRole?.name}
+            targetDatabase={targetDb || activeDatabase}
             allowRbacWrite={allowRbacWrite}
+            sshTunneled={sshTunneled}
             onRemoveOp={handleRemoveOp}
             onClearOps={handleClearOps}
             onApply={handleApplyDDLWithRefresh}

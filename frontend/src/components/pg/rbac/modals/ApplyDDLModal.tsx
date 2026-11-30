@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
-import { AlertTriangle, Shield, Check } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Shield, Check, ShieldAlert } from 'lucide-react';
+import { GetLiveDBStatus } from '../../../../../wailsjs/go/main/App';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 interface ApplyDDLModalProps {
   ddl: string;
   opCount: number;
+  targetDatabase?: string;
+  execMode?: 'local' | 'remote_ssh';
+  sshTunneled?: boolean;
   onCancel: () => void;
   onConfirm: () => Promise<void>;
 }
@@ -15,6 +19,9 @@ interface ApplyDDLModalProps {
 export const ApplyDDLModal: React.FC<ApplyDDLModalProps> = ({
   ddl,
   opCount,
+  targetDatabase,
+  execMode = 'local',
+  sshTunneled = false,
   onCancel,
   onConfirm,
 }) => {
@@ -25,8 +32,24 @@ export const ApplyDDLModal: React.FC<ApplyDDLModalProps> = ({
   });
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isProd, setIsProd] = useState(false);
+  const [prodTyped, setProdTyped] = useState('');
 
-  const allChecked = checks.reviewed && checks.testedDev && checks.understood;
+  useEffect(() => {
+    GetLiveDBStatus()
+      .then((st) => {
+        if (st?.environment?.toLowerCase() === 'prod') {
+          setIsProd(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const allChecked =
+    checks.reviewed &&
+    checks.testedDev &&
+    checks.understood &&
+    (!isProd || prodTyped.trim().toUpperCase() === 'PROD');
 
   const toggleCheck = (key: keyof typeof checks) =>
     setChecks((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -59,7 +82,19 @@ export const ApplyDDLModal: React.FC<ApplyDDLModalProps> = ({
             <strong style={{ color: 'var(--text-main)' }}>
               {opCount} statement{opCount !== 1 ? 's' : ''}
             </strong>{' '}
-            inside a single transaction on the connected server.
+            inside a single transaction on database{' '}
+            <strong className="rbac-mono" style={{ color: '#34d399' }}>
+              {targetDatabase || 'current session DB'}
+            </strong>
+            {sshTunneled && (
+              <>
+                {' '}via{' '}
+                <strong style={{ color: execMode === 'remote_ssh' ? '#34d399' : 'var(--accent-cyan)' }}>
+                  {execMode === 'remote_ssh' ? 'Direct VPS (SSH psql)' : 'Local (via SSH Tunnel)'}
+                </strong>
+              </>
+            )}
+            .
           </p>
 
           <div className="rbac-card" style={{ maxHeight: 120, overflowY: 'auto', padding: 10 }}>
@@ -99,6 +134,35 @@ export const ApplyDDLModal: React.FC<ApplyDDLModalProps> = ({
               </label>
             ))}
           </div>
+
+          {isProd && (
+            <div
+              style={{
+                padding: '9px 11px',
+                borderRadius: '7px',
+                background: 'rgba(244, 63, 94, 0.12)',
+                border: '1px solid rgba(244, 63, 94, 0.4)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#f43f5e', fontSize: '11.5px', fontWeight: 700 }}>
+                <ShieldAlert size={14} />
+                <span>PROD Safety Guardrail Active</span>
+              </div>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                You are connected to a <strong>PROD</strong> profile. Type <code style={{ color: '#f43f5e', fontWeight: 700 }}>PROD</code> to unlock DDL execution:
+              </span>
+              <input
+                type="text"
+                value={prodTyped}
+                onChange={(e) => setProdTyped(e.target.value)}
+                placeholder="Type PROD"
+                className="conn-input"
+              />
+            </div>
+          )}
 
           {error && <div className="rbac-empty-error-box">{error}</div>}
         </div>

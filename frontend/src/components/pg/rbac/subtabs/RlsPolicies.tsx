@@ -8,6 +8,7 @@ import {
   DynamicFilterColumn,
   applyDynamicFilters,
   createDefaultDynamicFilter,
+  useTablePagination,
 } from '../components/DynamicTableFilter';
 
 interface RlsPoliciesProps {
@@ -117,6 +118,8 @@ export const RlsPolicies: React.FC<RlsPoliciesProps> = ({ role, onAddOp, globalS
       }),
     [tableStatuses, tableFilters, rlsTableFilterCols],
   );
+
+  const tablePagination = useTablePagination(filteredTableStatuses);
 
   if (loading)
     return <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted)' }}>Loading RLS policies…</div>;
@@ -231,6 +234,7 @@ export const RlsPolicies: React.FC<RlsPoliciesProps> = ({ role, onAddOp, globalS
             filteredCount={filteredTableStatuses.length}
             itemLabel="tables"
             compact
+            pagination={tablePagination.control}
           />
         )}
       </div>
@@ -243,7 +247,7 @@ export const RlsPolicies: React.FC<RlsPoliciesProps> = ({ role, onAddOp, globalS
               TABLE RLS STATUS
             </div>
             <div style={{ maxHeight: 170, overflowY: 'auto' }}>
-              {filteredTableStatuses.map((s) => (
+              {tablePagination.paginatedItems.map((s) => (
                 <div key={`${s.tableSchema}.${s.tableName}`} className="rbac-row-item">
                   <span className="rbac-mono" style={{ flex: 1, fontSize: 12 }}>
                     {s.tableSchema}.{s.tableName}

@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
-import { UserPlus, Users, User, Shield, Check } from 'lucide-react';
+import { UserPlus, Users, User, Shield, Check, Copy } from 'lucide-react';
 import { PgRole, DDLOperation } from '../../../../types/rbac';
+import {
+  GetPgTablePrivilegesForRole,
+  GetPgSchemaPrivilegesForRole,
+} from '../../../../../wailsjs/go/main/App';
 
 interface CreateRoleModalProps {
   existingRoles: PgRole[];
@@ -25,7 +29,25 @@ export const CreateRoleModal: React.FC<CreateRoleModalProps> = ({
   const [bypassRLS, setBypassRLS] = useState(false);
   const [superuser, setSuperuser] = useState(false);
   const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set());
+  const [cloneFromRole, setCloneFromRole] = useState('');
+  const [cloningBusy, setCloningBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleSelectCloneRole = (srcName: string) => {
+    setCloneFromRole(srcName);
+    if (!srcName) return;
+    const src = existingRoles.find((r) => r.name === srcName);
+    if (!src) return;
+    setRoleKind(src.canLogin ? 'login' : 'group');
+    setInherit(src.inheritPrivs);
+    setCreateDB(src.canCreateDB);
+    setCreateRole(src.canCreateRole);
+    setReplication(src.isReplication);
+    setBypassRLS(src.bypassRLS);
+    setSuperuser(src.isSuperuser);
+    setConnLimit(String(src.connLimit ?? -1));
+    setSelectedGroups(new Set(src.memberOf ?? []));
+  };
 
   const toggleGroup = (name: string) => {
     setSelectedGroups((prev) => {
@@ -36,7 +58,7 @@ export const CreateRoleModal: React.FC<CreateRoleModalProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = roleName.trim();
     if (!trimmed) {
@@ -76,6 +98,42 @@ export const CreateRoleModal: React.FC<CreateRoleModalProps> = ({
       });
     });
 
+    if (cloneFromRole) {
+      setCloningBusy(true);
+      try {
+        const [schPrivs, tblPrivs] = await Promise.all([
+          GetPgSchemaPrivilegesForRole(cloneFromRole).catch(() => []),
+          GetPgTablePrivilegesForRole(cloneFromRole).catch(() => []),
+        ]);
+        for (const sp of (schPrivs as any[]) || []) {
+          if (sp?.schemaName && sp?.privilegeType) {
+            ops.push({
+              type: 'GRANT',
+              privilege: sp.privilegeType,
+              objectType: 'SCHEMA',
+              objectName: sp.schemaName,
+              grantee: trimmed,
+              withGrantOption: Boolean(sp.isGrantable),
+            });
+          }
+        }
+        for (const tp of (tblPrivs as any[]) || []) {
+          if (tp?.objectName && tp?.privilegeType) {
+            ops.push({
+              type: 'GRANT',
+              privilege: tp.privilegeType,
+              objectType: 'TABLE',
+              objectName: `${tp.objectSchema || 'public'}.${tp.objectName}`,
+              grantee: trimmed,
+              withGrantOption: Boolean(tp.isGrantable),
+            });
+          }
+        }
+      } finally {
+        setCloningBusy(false);
+      }
+    }
+
     onCreate(ops);
   };
 
@@ -92,6 +150,28 @@ export const CreateRoleModal: React.FC<CreateRoleModalProps> = ({
         <form onSubmit={handleSubmit}>
           <div className="rbac-modal-body" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
             {error && <div className="rbac-empty-error-box">{error}</div>}
+
+            {/* Clone Permissions From Existing Role */}
+            <div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+                <Copy size={11} color="var(--accent-cyan)" />
+                <span>Clone Role Permissions &amp; Memberships From (Optional)</span>
+              </label>
+              <select
+                className="rbac-select"
+                style={{ width: '100%' }}
+                value={cloneFromRole}
+                disabled={cloningBusy}
+                onChange={(e) => handleSelectCloneRole(e.target.value)}
+              >
+                <option value="">— Start with blank permissions —</option>
+                {existingRoles.map((r) => (
+                  <option key={r.oid} value={r.name}>
+                    {r.name} {r.canLogin ? '(LOGIN)' : '(GROUP)'}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             {/* Kind Switcher */}
             <div style={{ display: 'flex', gap: 8 }}>

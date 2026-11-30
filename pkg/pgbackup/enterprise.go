@@ -191,9 +191,9 @@ func FetchPitrStatus(ctx context.Context, cfg livedb.ConnectionConfig) (*PitrSta
 			COALESCE(archived_count, 0),
 			COALESCE(failed_count, 0),
 			COALESCE(last_archived_wal, ''),
-			COALESCE(to_char(last_archived_time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"'), ''),
+			COALESCE(to_char(last_archived_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
 			COALESCE(last_failed_wal, ''),
-			COALESCE(to_char(last_failed_time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"'), '')
+			COALESCE(to_char(last_failed_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
 		FROM pg_stat_archiver;
 	`).Scan(
 		&st.ArchivedCount,
@@ -203,6 +203,13 @@ func FetchPitrStatus(ctx context.Context, cfg livedb.ConnectionConfig) (*PitrSta
 		&st.LastFailedWal,
 		&st.LastFailedTime,
 	)
+	for _, tp := range []*string{&st.LastArchivedTime, &st.LastFailedTime} {
+		if *tp != "" {
+			if parsed, pErr := time.Parse(time.RFC3339, *tp); pErr == nil {
+				*tp = parsed.Local().Format("2006-01-02 15:04:05 MST")
+			}
+		}
+	}
 	return st, nil
 }
 
@@ -232,34 +239,120 @@ func GenerateAutomationScript(cfg livedb.ConnectionConfig, req ScriptExportReque
 		db = "postgres"
 	}
 
-	if req.TargetOS == "linux_bash" {
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = "directory"
+	}
+	comp := strings.ToLower(strings.TrimSpace(req.Compression))
+	if comp == "" {
+		if req.TargetOS == "macos_bash" {
+			comp = "gzip"
+		} else {
+			comp = "zstd"
+		}
+	}
+	compLevel := req.CompressionLevel
+	if compLevel <= 0 {
+		if comp == "gzip" {
+			compLevel = 6
+		} else {
+			compLevel = 3
+		}
+	}
+	jobs := req.ParallelJobs
+	if jobs <= 0 {
+		jobs = 4
+	}
+
+	var extraFlags []string
+	extraFlags = append(extraFlags, fmt.Sprintf("--format=%s", format))
+	if comp != "none" && format != "plain" {
+		extraFlags = append(extraFlags, fmt.Sprintf("--compress=%s:%d", comp, compLevel))
+	}
+	if format == "directory" && jobs > 1 {
+		extraFlags = append(extraFlags, fmt.Sprintf("--jobs=%d", jobs))
+	}
+	for _, s := range req.Schemas {
+		if strings.TrimSpace(s) != "" {
+			extraFlags = append(extraFlags, fmt.Sprintf("--schema=%s", s))
+		}
+	}
+	for _, t := range req.Tables {
+		if strings.TrimSpace(t) != "" {
+			extraFlags = append(extraFlags, fmt.Sprintf("--table=%s", t))
+		}
+	}
+	dumpFlagsStr := strings.Join(extraFlags, " ")
+
+	targetExt := ""
+	switch format {
+	case "custom":
+		targetExt = ".dump"
+	case "tar":
+		targetExt = ".tar"
+	case "plain":
+		targetExt = ".sql"
+	}
+
+	if req.TargetOS == "macos_bash" || req.TargetOS == "ubuntu_bash" || req.TargetOS == "almalinux_bash" || req.TargetOS == "linux_bash" {
+		isMac := req.TargetOS == "macos_bash"
+		isAlma := req.TargetOS == "almalinux_bash"
+
 		outDir := req.OutputPath
 		if outDir == "" {
-			outDir = "/var/backups/postgresql"
-		}
-		if ext := filepath.Ext(outDir); ext != "" {
+			if isMac {
+				outDir = "$HOME/Backups/PostgreSQL"
+			} else {
+				outDir = "/var/backups/postgresql"
+			}
+		} else if ext := filepath.Ext(outDir); ext != "" {
 			outDir = filepath.Dir(outDir)
 		}
+
+		osLabel := "Ubuntu / Debian"
+		pathSetup := ""
+		dateCmd := "$(date -Iseconds)"
+		shaCmdFile := `sha256sum "$TARGET_PATH" > "${TARGET_PATH}.sha256"`
+		shaCmdDir := `find "$TARGET_PATH" -type f -print0 | sort -z | xargs -0 sha256sum > "${TARGET_PATH}.sha256"`
+		scheduleHint := fmt.Sprintf("# Schedule via crontab -e:\n#   0 2 * * * PGPASSWORD='YOUR_PASSWORD' /opt/planiq/backup_%s.sh >> /var/log/pg_backup.log 2>&1", db)
+
+		if isMac {
+			osLabel = "macOS (Homebrew / Postgres.app)"
+			pathSetup = `export PATH="/opt/homebrew/opt/libpq/bin:/opt/homebrew/opt/postgresql@17/bin:/Applications/Postgres.app/Contents/Versions/latest/bin:$PATH"`
+			dateCmd = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+			shaCmdFile = `shasum -a 256 "$TARGET_PATH" > "${TARGET_PATH}.sha256"`
+			shaCmdDir = `find "$TARGET_PATH" -type f -print0 | sort -z | xargs -0 shasum -a 256 > "${TARGET_PATH}.sha256"`
+			scheduleHint = fmt.Sprintf("# Schedule via crontab -e (or launchd):\n#   0 2 * * * PGPASSWORD='YOUR_PASSWORD' $HOME/scripts/backup_%s.sh >> $HOME/Library/Logs/pg_backup.log 2>&1", db)
+		} else if isAlma {
+			osLabel = "AlmaLinux 10 / RHEL (PGDG)"
+			pathSetup = `for d in /usr/pgsql-18/bin /usr/pgsql-17/bin /usr/pgsql-16/bin /usr/pgsql-15/bin; do [ -d "$d" ] && export PATH="$d:$PATH" && break; done`
+			scheduleHint = fmt.Sprintf("# Schedule via crontab -e or systemd timer:\n#   0 2 * * * PGPASSWORD='YOUR_PASSWORD' /opt/planiq/backup_%s.sh >> /var/log/pg_backup.log 2>&1", db)
+		}
+
 		shaBlock := ""
 		if req.IncludeSha256 {
-			shaBlock = `
+			shaBlock = fmt.Sprintf(`
 # Write SHA-256 verification checksum
 if [ -d "$TARGET_PATH" ]; then
-  find "$TARGET_PATH" -type f -print0 | sort -z | xargs -0 sha256sum > "${TARGET_PATH}.sha256"
+  %s
 else
-  sha256sum "$TARGET_PATH" > "${TARGET_PATH}.sha256"
+  %s
 fi
-echo "[PlanIQ] Wrote checksum: ${TARGET_PATH}.sha256"`
+echo "[PlanIQ] Wrote checksum: ${TARGET_PATH}.sha256"`, shaCmdDir, shaCmdFile)
+		}
+
+		pathBlock := ""
+		if pathSetup != "" {
+			pathBlock = "\n" + pathSetup + "\n"
 		}
 
 		return fmt.Sprintf(`#!/usr/bin/env bash
-# PlanIQ Automated PostgreSQL Backup Script (Ubuntu / AlmaLinux / RHEL)
-# Database: %s | Mode: %s | Retention: %d days
-# Schedule via crontab -e:
-#   0 2 * * * PGPASSWORD='YOUR_PASSWORD' /opt/planiq/backup_%s.sh >> /var/log/pg_backup.log 2>&1
+# PlanIQ Automated PostgreSQL Backup Script (%s)
+# Database: %s | Mode: %s | Format: %s | Compression: %s | Retention: %d days
+%s
 
 set -euo pipefail
-
+%s
 PGHOST="${PGHOST:-%s}"
 PGPORT="${PGPORT:-%d}"
 PGUSER="${PGUSER:-%s}"
@@ -269,24 +362,23 @@ RETENTION_DAYS=%d
 STAMP="$(date +%%Y%%m%%d_%%H%%M%%S)"
 
 mkdir -p "$BACKUP_ROOT"
-TARGET_PATH="${BACKUP_ROOT}/%s_${STAMP}"
+TARGET_PATH="${BACKUP_ROOT}/%s_${STAMP}%s"
 
-echo "[PlanIQ] Starting PostgreSQL backup at $(date -Iseconds) -> $TARGET_PATH"
-pg_dump -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --format=directory --compress=zstd:3 --jobs=4 --file="$TARGET_PATH" "%s"
+echo "[PlanIQ] Starting PostgreSQL backup at %s -> $TARGET_PATH"
+pg_dump -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" %s --file="$TARGET_PATH" "%s"
 %s
 
 echo "[PlanIQ] Pruning backups older than ${RETENTION_DAYS} days in $BACKUP_ROOT..."
 find "$BACKUP_ROOT" -maxdepth 1 -mtime +"$RETENTION_DAYS" -name "%s_*" -exec rm -rf {} +
-echo "[PlanIQ] Completed successfully at $(date -Iseconds)."
-`, db, req.Mode, ret, db, host, port, user, outDir, ret, db, db, shaBlock, db)
+echo "[PlanIQ] Completed successfully at %s."
+`, osLabel, db, req.Mode, format, comp, ret, scheduleHint, pathBlock, host, port, user, outDir, ret, db, targetExt, dateCmd, dumpFlagsStr, db, shaBlock, db, dateCmd)
 	}
 
 	// Windows PowerShell (.ps1)
 	outDir := req.OutputPath
 	if outDir == "" {
 		outDir = `D:\Backups\PostgreSQL`
-	}
-	if ext := filepath.Ext(outDir); ext != "" {
+	} else if ext := filepath.Ext(outDir); ext != "" {
 		outDir = filepath.Dir(outDir)
 	}
 	shaPs := ""
@@ -301,7 +393,7 @@ Write-Host "[PlanIQ] Wrote checksum: $TargetPath.sha256"`
 	}
 
 	return fmt.Sprintf(`# PlanIQ Automated PostgreSQL Backup Script (Windows PowerShell)
-# Database: %s | Mode: %s | Retention: %d days
+# Database: %s | Mode: %s | Format: %s | Compression: %s | Retention: %d days
 # Schedule via Windows Task Scheduler:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\backup_%s.ps1"
 
@@ -318,10 +410,10 @@ $RetentionDays = %d
 $Stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 
 New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
-$TargetPath = Join-Path $BackupRoot ("%s_" + $Stamp)
+$TargetPath = Join-Path $BackupRoot ("%s_" + $Stamp + "%s")
 
 Write-Host "[PlanIQ] Starting PostgreSQL backup -> $TargetPath"
-& pg_dump.exe -h $env:PGHOST -p $env:PGPORT -U $env:PGUSER --format=directory --compress=zstd:3 --jobs=4 --file="$TargetPath" "%s"
+& pg_dump.exe -h $env:PGHOST -p $env:PGPORT -U $env:PGUSER %s --file="$TargetPath" "%s"
 if ($LASTEXITCODE -ne 0) { throw "pg_dump exited with code $LASTEXITCODE" }
 %s
 
@@ -329,5 +421,5 @@ Write-Host "[PlanIQ] Pruning backups older than $RetentionDays days..."
 $Cutoff = (Get-Date).AddDays(-$RetentionDays)
 Get-ChildItem -Path $BackupRoot -Filter "%s_*" | Where-Object { $_.LastWriteTime -lt $Cutoff } | Remove-Item -Recurse -Force
 Write-Host "[PlanIQ] Backup completed successfully."
-`, db, req.Mode, ret, db, host, port, user, outDir, ret, db, db, shaPs, db)
+`, db, req.Mode, format, comp, ret, db, host, port, user, outDir, ret, db, targetExt, dumpFlagsStr, db, shaPs, db)
 }

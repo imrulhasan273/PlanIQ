@@ -52,12 +52,30 @@ func ParsePgMajorVersion(versionOutput string) int {
 func CapabilitiesForVersion(clientMajor int) ToolchainCapabilities {
 	return ToolchainCapabilities{
 		SupportsZstdLz4:         clientMajor >= 15,
+		SupportsZstd:            clientMajor >= 15,
+		SupportsLz4:             clientMajor >= 15,
 		SupportsIncremental:     clientMajor >= 17,
 		SupportsFilterFile:      clientMajor >= 17,
 		SupportsNonTextDumpall:  clientMajor >= 18,
 		SupportsStatisticsFlags: clientMajor >= 18,
 		ForwardCompatiblePG19:   clientMajor >= 19,
 	}
+}
+
+// probeCompressionSupport checks whether a pg_dump binary was compiled with the given compression method.
+func probeCompressionSupport(pgDumpPath, method string) bool {
+	if pgDumpPath == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pgDumpPath, "--compress="+method, "-h", "127.0.0.1", "-p", "1")
+	out, _ := cmd.CombinedOutput()
+	lower := strings.ToLower(string(out))
+	if strings.Contains(lower, "does not support compression") || strings.Contains(lower, "invalid compression specification") {
+		return false
+	}
+	return true
 }
 
 func exeName(base string) string {
@@ -244,6 +262,11 @@ func DetectToolchain(customBinDir string, serverVersionNum int, serverVersionRaw
 	}
 
 	result.Capabilities = CapabilitiesForVersion(result.ClientMajorVersion)
+	if pgDump.Available && result.ClientMajorVersion >= 15 {
+		result.Capabilities.SupportsZstd = probeCompressionSupport(pgDump.Path, "zstd")
+		result.Capabilities.SupportsLz4 = probeCompressionSupport(pgDump.Path, "lz4")
+		result.Capabilities.SupportsZstdLz4 = result.Capabilities.SupportsZstd || result.Capabilities.SupportsLz4
+	}
 
 	if !pgDump.Available {
 		result.Compatible = false

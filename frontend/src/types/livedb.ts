@@ -1,3 +1,16 @@
+export interface SSHTunnelConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  authType: string;
+  privateKeyPath?: string;
+  passphrase?: string;
+  password?: string;
+  strictHostKey?: boolean;
+  allowConsole?: boolean;
+}
+
 export interface ConnectionConfig {
   engine?: 'sqlserver' | 'postgresql';
   server: string;
@@ -12,6 +25,8 @@ export interface ConnectionConfig {
   timeoutSeconds?: number;
   allowRbacWrite?: boolean;
   allowBackupRestore?: boolean;
+  environment?: string;
+  sshTunnel?: SSHTunnelConfig;
 }
 
 export interface ConnectionStatus {
@@ -24,6 +39,10 @@ export interface ConnectionStatus {
   isReadOnly: boolean;
   allowRbacWrite?: boolean;
   allowBackupRestore?: boolean;
+  environment?: string;
+  sshTunneled?: boolean;
+  sshTarget?: string;
+  allowSshConsole?: boolean;
   isDemo: boolean;
   errorMessage?: string;
   serverType?: string;
@@ -345,6 +364,8 @@ export interface DBConnectionProfile {
   engine?: string;
   allowRbacWrite?: boolean;
   allowBackupRestore?: boolean;
+  environment?: string;
+  sshTunnel?: SSHTunnelConfig;
   createdAt?: string;
   updatedAt?: string;
 }

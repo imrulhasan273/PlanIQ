@@ -11,6 +11,7 @@ import {
   FunctionSquare,
   Sparkles,
   Search,
+  Crown,
 } from 'lucide-react';
 import {
   DynamicTableFilter,
@@ -18,6 +19,7 @@ import {
   DynamicFilterColumn,
   applyDynamicFilters,
   createDefaultDynamicFilter,
+  useTablePagination,
 } from '../components/DynamicTableFilter';
 import {
   PgRole,
@@ -87,6 +89,7 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
   const [schemaFilter, setSchemaFilter] = useState<string>('all');
   const [onlyGranted, setOnlyGranted] = useState<boolean>(false);
   const [schemaWideBulk, setSchemaWideBulk] = useState<boolean>(false);
+  const [regexPattern, setRegexPattern] = useState<string>('');
   const [showDynamicSearch, setShowDynamicSearch] = useState<boolean>(true);
   const [dynamicFilters, setDynamicFilters] = useState<DynamicColumnFilter[]>(() => [
     createDefaultDynamicFilter('__any__'),
@@ -323,9 +326,20 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
       });
     }
 
+    const regexInfo = (() => {
+      const raw = regexPattern.trim();
+      if (!raw) return { re: null as RegExp | null, invalid: false };
+      try {
+        return { re: new RegExp(raw, 'i'), invalid: false };
+      } catch {
+        return { re: null, invalid: true };
+      }
+    })();
+
     return Array.from(rowMap.values()).filter((r) => {
       if (r.schema && schemaFilter !== 'all' && r.schema !== schemaFilter) return false;
       if (q && !r.key.toLowerCase().includes(q)) return false;
+      if (regexInfo.re && !regexInfo.re.test(r.key) && !regexInfo.re.test(r.name)) return false;
       if (onlyGranted) {
         const anyEffective = scopePrivileges.some((priv) => getCellState(r, priv).effective);
         if (!anyEffective) return false;
@@ -333,13 +347,15 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope, catalog, dbPrivs, schemaPrivs, tablePrivs, seqPrivs, funcPrivs, schemaFilter, globalSearch, onlyGranted, pendingOps]);
+  }, [scope, catalog, dbPrivs, schemaPrivs, tablePrivs, seqPrivs, funcPrivs, schemaFilter, regexPattern, globalSearch, onlyGranted, pendingOps]);
 
   const filterColumns = useMemo<DynamicFilterColumn[]>(() => {
     const cols: DynamicFilterColumn[] = [
       { id: '__any__', label: 'All Columns', placeholder: `Search any ${scope} column...` },
     ];
     if (scope === 'table' || scope === 'sequence' || scope === 'function') {
+      const scopeLabel = scope === 'table' ? 'Table' : scope === 'sequence' ? 'Sequence' : 'Function';
+      cols.push({ id: 'key', label: scopeLabel, placeholder: `e.g. public.orders` });
       cols.push({ id: 'schema', label: 'Schema', options: availableSchemas, placeholder: 'e.g. public' });
       cols.push({ id: 'name', label: 'Name', placeholder: `e.g. alerts` });
       cols.push({ id: 'subType', label: 'Type', placeholder: `e.g. table, view` });
@@ -360,6 +376,7 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
 
   const rows = useMemo<MatrixRow[]>(() => {
     return applyDynamicFilters(baseRows, dynamicFilters, filterColumns, (r, colId) => {
+      if (colId === 'key') return r.key;
       if (colId === 'schema') return r.schema ?? '';
       if (colId === 'name') return r.name;
       if (colId === 'subType') return r.subType ?? '';
@@ -377,6 +394,7 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
   }, [baseRows, dynamicFilters, filterColumns]);
 
   const activeDynamicFilterCount = dynamicFilters.filter((f) => f.value.trim().length > 0).length;
+  const pagination = useTablePagination(rows);
 
   const toggleRow = async (row: MatrixRow) => {
     if (scope !== 'table' || !row.schema) return;
@@ -456,7 +474,13 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
   ];
 
   const applyPresetToListed = (privsToGrant: string[]) => {
-    if (scope === 'table' && schemaWideBulk) {
+    const canSchemaWide =
+      (scope === 'table' || scope === 'sequence' || scope === 'function') &&
+      schemaWideBulk &&
+      !regexPattern.trim();
+    if (canSchemaWide) {
+      const targetWord =
+        scope === 'sequence' ? 'SEQUENCES' : scope === 'function' ? 'FUNCTIONS' : 'TABLES';
       const targetSchemas =
         schemaFilter !== 'all'
           ? [schemaFilter]
@@ -464,8 +488,8 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
       targetSchemas.forEach((sch) => {
         onAddOp({
           type: 'RAW_SQL',
-          label: `Bulk GRANT on ${sch}`,
-          sql: `GRANT ${privsToGrant.join(', ')} ON ALL TABLES IN SCHEMA ${qIdent(sch)} TO ${qIdent(role.name)};`,
+          label: `Bulk GRANT ${targetWord} on ${sch}`,
+          sql: `GRANT ${privsToGrant.join(', ')} ON ALL ${targetWord} IN SCHEMA ${qIdent(sch)} TO ${qIdent(role.name)};`,
         });
       });
       return;
@@ -488,7 +512,13 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
   };
 
   const revokeAllListed = () => {
-    if (scope === 'table' && schemaWideBulk) {
+    const canSchemaWide =
+      (scope === 'table' || scope === 'sequence' || scope === 'function') &&
+      schemaWideBulk &&
+      !regexPattern.trim();
+    if (canSchemaWide) {
+      const targetWord =
+        scope === 'sequence' ? 'SEQUENCES' : scope === 'function' ? 'FUNCTIONS' : 'TABLES';
       const targetSchemas =
         schemaFilter !== 'all'
           ? [schemaFilter]
@@ -496,8 +526,8 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
       targetSchemas.forEach((sch) => {
         onAddOp({
           type: 'RAW_SQL',
-          label: `Bulk REVOKE on ${sch}`,
-          sql: `REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA ${qIdent(sch)} FROM ${qIdent(role.name)};`,
+          label: `Bulk REVOKE ${targetWord} on ${sch}`,
+          sql: `REVOKE ALL PRIVILEGES ON ALL ${targetWord} IN SCHEMA ${qIdent(sch)} FROM ${qIdent(role.name)};`,
         });
       });
       return;
@@ -516,6 +546,73 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
             cascade: false,
           });
         }
+      });
+    });
+  };
+
+  const resolveOwnerObjectType = (
+    subType?: string,
+  ): 'DATABASE' | 'SCHEMA' | 'TABLE' | 'VIEW' | 'MATERIALIZED VIEW' | 'SEQUENCE' | 'FUNCTION' | 'PROCEDURE' => {
+    const s = (subType || '').toLowerCase();
+    if (s === 'view') return 'VIEW';
+    if (s === 'materialized view' || s === 'materialized_view') return 'MATERIALIZED VIEW';
+    if (s === 'table' || s === 'base table' || s === 'partitioned table' || s === 'foreign table') return 'TABLE';
+    if (s === 'sequence') return 'SEQUENCE';
+    if (s === 'function') return 'FUNCTION';
+    if (s === 'procedure') return 'PROCEDURE';
+    if (s === 'schema') return 'SCHEMA';
+    if (s === 'database') return 'DATABASE';
+    if (scope === 'database') return 'DATABASE';
+    if (scope === 'schema') return 'SCHEMA';
+    if (scope === 'sequence') return 'SEQUENCE';
+    if (scope === 'function') return 'FUNCTION';
+    return 'TABLE';
+  };
+
+  const transferOwnershipToListed = (includeSchemaObjects = false) => {
+    if (role.isPredefined || rows.length === 0) return;
+
+    if (scope === 'schema' && includeSchemaObjects) {
+      const targetSchemas = rows.map((r) => r.key);
+      const schemaSet = new Set(targetSchemas);
+      targetSchemas.forEach((sch) => {
+        onAddOp({
+          type: 'ALTER_OWNER',
+          objectType: 'SCHEMA',
+          objectName: sch,
+          newOwner: role.name,
+        });
+      });
+      (catalog?.tables ?? []).forEach((t) => {
+        if (schemaSet.has(t.schema) && t.owner !== role.name) {
+          onAddOp({
+            type: 'ALTER_OWNER',
+            objectType: resolveOwnerObjectType(t.objectType),
+            objectName: `${t.schema}.${t.name}`,
+            newOwner: role.name,
+          });
+        }
+      });
+      (catalog?.sequences ?? []).forEach((s) => {
+        if (schemaSet.has(s.schema) && s.owner !== role.name) {
+          onAddOp({
+            type: 'ALTER_OWNER',
+            objectType: 'SEQUENCE',
+            objectName: `${s.schema}.${s.name}`,
+            newOwner: role.name,
+          });
+        }
+      });
+      return;
+    }
+
+    rows.forEach((row) => {
+      if (row.owner && row.owner === role.name) return;
+      onAddOp({
+        type: 'ALTER_OWNER',
+        objectType: resolveOwnerObjectType(row.subType),
+        objectName: row.key,
+        newOwner: role.name,
       });
     });
   };
@@ -680,19 +777,30 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
         <div className="rbac-spacer" />
 
         {(scope === 'table' || scope === 'sequence' || scope === 'function') && (
-          <select
-            value={schemaFilter}
-            onChange={(e) => setSchemaFilter(e.target.value)}
-            className="rbac-select"
-            title="Filter by schema"
-          >
-            <option value="all">All Schemas ({availableSchemas.length})</option>
-            {availableSchemas.map((s) => (
-              <option key={s} value={s}>
-                schema: {s}
-              </option>
-            ))}
-          </select>
+          <>
+            <select
+              value={schemaFilter}
+              onChange={(e) => setSchemaFilter(e.target.value)}
+              className="rbac-select"
+              title="Filter by schema"
+            >
+              <option value="all">All Schemas ({availableSchemas.length})</option>
+              {availableSchemas.map((s) => (
+                <option key={s} value={s}>
+                  schema: {s}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              className="rbac-input rbac-mono"
+              style={{ width: 155, minHeight: 28, height: 28, fontSize: 11.5 }}
+              placeholder="Regex (e.g. ^usr_)"
+              value={regexPattern}
+              onChange={(e) => setRegexPattern(e.target.value)}
+              title="Filter objects by regular expression before bulk-granting"
+            />
+          </>
         )}
 
         <label
@@ -780,23 +888,84 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
             <button type="button" className="rbac-btn" disabled={rows.length === 0} onClick={() => applyPresetToListed(scopePrivileges)}>
               Full Access
             </button>
-            <label
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-muted)', cursor: 'pointer', marginLeft: 4 }}
-              title="Emit concise GRANT ... ON ALL TABLES IN SCHEMA instead of individual table statements"
-            >
-              <input
-                type="checkbox"
-                checked={schemaWideBulk}
-                onChange={(e) => setSchemaWideBulk(e.target.checked)}
-              />
-              <span>Schema-wide DDL</span>
-            </label>
           </>
         )}
-        {(scope === 'sequence' || scope === 'function') && (
+        {scope === 'sequence' && (
+          <>
+            <button type="button" className="rbac-btn" disabled={rows.length === 0} onClick={() => applyPresetToListed(['USAGE', 'SELECT'])}>
+              Usage + Select
+            </button>
+            <button type="button" className="rbac-btn" disabled={rows.length === 0} onClick={() => applyPresetToListed(scopePrivileges)}>
+              Full Access (All)
+            </button>
+          </>
+        )}
+        {scope === 'function' && (
           <button type="button" className="rbac-btn" disabled={rows.length === 0} onClick={() => applyPresetToListed(scopePrivileges)}>
-            Grant All Listed
+            Execute All
           </button>
+        )}
+        {(scope === 'table' || scope === 'sequence' || scope === 'function') && (
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 11.5,
+              color: schemaWideBulk && !regexPattern.trim() ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              cursor: regexPattern.trim() ? 'not-allowed' : 'pointer',
+              opacity: regexPattern.trim() ? 0.5 : 1,
+              marginLeft: 4,
+            }}
+            title={
+              regexPattern.trim()
+                ? 'Clear Regex filter to use ALL IN SCHEMA bulk DDL'
+                : `Emit concise GRANT ... ON ALL ${scope === 'sequence' ? 'SEQUENCES' : scope === 'function' ? 'FUNCTIONS' : 'TABLES'} IN SCHEMA instead of individual statements`
+            }
+          >
+            <input
+              type="checkbox"
+              disabled={Boolean(regexPattern.trim())}
+              checked={schemaWideBulk && !regexPattern.trim()}
+              onChange={(e) => setSchemaWideBulk(e.target.checked)}
+            />
+            <span>All in Schema</span>
+          </label>
+        )}
+        {!role.isPredefined && (
+          <>
+            <button
+              type="button"
+              className="rbac-btn"
+              disabled={rows.length === 0}
+              onClick={() => transferOwnershipToListed(false)}
+              style={{ borderColor: 'rgba(245, 158, 11, 0.45)', color: '#fbbf24' }}
+              title={`Stage ALTER ... OWNER TO "${role.name}" for all ${rows.length} listed ${scope}(s)`}
+            >
+              <Crown size={11} /> Set Owner → {role.name}
+            </button>
+            {scope === 'schema' && (
+              <button
+                type="button"
+                className="rbac-btn"
+                disabled={rows.length === 0}
+                onClick={() => transferOwnershipToListed(true)}
+                style={{ borderColor: 'rgba(16, 185, 129, 0.45)', color: '#34d399' }}
+                title={`Stage ALTER SCHEMA + ALTER TABLE/VIEW/SEQUENCE OWNER TO "${role.name}" for all ${rows.length} listed schema(s) and their objects`}
+              >
+                <Crown size={11} /> Full Schema Ownership
+              </button>
+            )}
+          </>
+        )}
+        {role.isSuperuser && (
+          <span
+            className="rbac-stat-pill"
+            style={{ color: 'var(--accent-amber)', borderColor: 'rgba(245, 158, 11, 0.45)', fontSize: 10.5 }}
+            title="Superusers bypass all ACL checks — no separate permissions needed"
+          >
+            No separate grant needed (SUPERUSER)
+          </span>
         )}
 
         <button
@@ -835,6 +1004,7 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
           totalCount={baseRows.length}
           filteredCount={rows.length}
           itemLabel={`${scope}s`}
+          pagination={pagination.control}
         />
       )}
       </div>
@@ -862,7 +1032,7 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => {
+              {pagination.paginatedItems.map((row) => {
                 const expanded = scope === 'table' && expandedRows.has(row.key);
                 const cols = tableColumns[row.key] ?? [];
 
@@ -896,24 +1066,47 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
                                 {row.subType}
                               </span>
                             )}
+                            {row.owner && (
+                              <span className="rbac-badge" style={{ border: '1px solid var(--border-subtle)', color: row.owner === role.name ? '#34d399' : 'var(--text-dim)', marginLeft: 4 }} title={`Current owner: ${row.owner}`}>
+                                owner: {row.owner}
+                              </span>
+                            )}
                           </button>
                         ) : (
                           <span>
                             {row.schema && <span style={{ color: 'var(--text-dim)' }}>{row.schema}.</span>}
                             <span>{row.name}</span>
+                            {row.owner && (
+                              <span className="rbac-badge" style={{ border: '1px solid var(--border-subtle)', color: row.owner === role.name ? '#34d399' : 'var(--text-dim)', marginLeft: 6 }} title={`Current owner: ${row.owner}`}>
+                                owner: {row.owner}
+                              </span>
+                            )}
                           </span>
                         )}
                       </td>
                       {scopePrivileges.map((priv) => {
                         const { direct, inheritedFrom } = getCellState(row, priv);
-                        const inheritedOnly = !direct && inheritedFrom.length > 0;
+                        const globalInherited =
+                          role.isSuperuser
+                            ? 'SUPERUSER'
+                            : (scope === 'table' || scope === 'sequence') &&
+                                ((hasReadAllData && priv === 'SELECT') ||
+                                  (hasWriteAllData && ['INSERT', 'UPDATE', 'DELETE'].includes(priv)))
+                              ? hasReadAllData && priv === 'SELECT'
+                                ? 'pg_read_all_data'
+                                : 'pg_write_all_data'
+                              : '';
+                        const inheritedOnly = !direct && (inheritedFrom.length > 0 || Boolean(globalInherited));
+                        const sourceList = globalInherited
+                          ? [globalInherited, ...inheritedFrom]
+                          : inheritedFrom;
                         const tooltip = direct
-                          ? inheritedFrom.length > 0
-                            ? `Direct grant + inherited from ${inheritedFrom.join(', ')} — click to revoke direct grant`
+                          ? sourceList.length > 0
+                            ? `Direct grant + inherited from ${sourceList.join(', ')} — click to revoke direct grant`
                             : `Revoke direct ${priv}`
                           : inheritedOnly
-                          ? `Inherited from ${inheritedFrom.join(', ')} — click to also grant directly`
-                          : `Grant ${priv}`;
+                            ? `Already inherited via ${sourceList.join(', ')} (no separate permission needed) — click to also grant directly`
+                            : `Grant ${priv}`;
 
                         return (
                           <td key={priv} className="center">
@@ -923,16 +1116,22 @@ export const PrivilegeMatrix: React.FC<PrivilegeMatrixProps> = ({
                               className={`rbac-check-btn ${direct ? 'active' : ''}`}
                               style={
                                 inheritedOnly
-                                  ? {
-                                      borderColor: 'var(--accent-emerald)',
-                                      background: 'rgba(16, 185, 129, 0.14)',
-                                      color: 'var(--accent-emerald)',
-                                    }
+                                  ? role.isSuperuser
+                                    ? {
+                                        borderColor: 'rgba(245, 158, 11, 0.5)',
+                                        background: 'rgba(245, 158, 11, 0.12)',
+                                        color: 'var(--accent-amber)',
+                                      }
+                                    : {
+                                        borderColor: 'var(--accent-emerald)',
+                                        background: 'rgba(16, 185, 129, 0.14)',
+                                        color: 'var(--accent-emerald)',
+                                      }
                                   : undefined
                               }
                               title={tooltip}
                             >
-                              {direct ? '✓' : inheritedOnly ? '↳' : ''}
+                              {direct ? '✓' : inheritedOnly ? (role.isSuperuser ? '★' : '↳') : ''}
                             </button>
                           </td>
                         );

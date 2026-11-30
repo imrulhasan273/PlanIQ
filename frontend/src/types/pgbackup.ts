@@ -29,6 +29,8 @@ export interface ToolBinaryInfo {
 
 export interface ToolchainCapabilities {
   supportsZstdLz4: boolean;
+  supportsZstd?: boolean;
+  supportsLz4?: boolean;
   supportsIncremental: boolean;
   supportsFilterFile: boolean;
   supportsNonTextDumpall: boolean;
@@ -122,6 +124,191 @@ export interface PgBackupProfile {
   updatedAt: string;
 }
 
+export interface TocDiffResult {
+  pathA: string;
+  pathB: string;
+  totalA: number;
+  totalB: number;
+  unchangedCount: number;
+  added: TocEntry[];
+  removed: TocEntry[];
+  summary: string;
+}
+
+export interface TestRestoreResult {
+  passed: boolean;
+  tempDb: string;
+  sourcePath: string;
+  durationMs: number;
+  tableCount: number;
+  approxRows: number;
+  warnings: string[];
+  errorMessage?: string;
+  checkedAt: string;
+}
+
+export interface PgReplicationSender {
+  pid: number;
+  usename: string;
+  applicationName: string;
+  clientAddr: string;
+  state: string;
+  syncState: string;
+  sentLsn: string;
+  writeLsn: string;
+  flushLsn: string;
+  replayLsn: string;
+  writeLag: string;
+  flushLag: string;
+  replayLag: string;
+  lagBytes: number;
+  replyTime: string;
+}
+
+export interface PgReplicationSlot {
+  slotName: string;
+  plugin: string;
+  slotType: string;
+  database: string;
+  active: boolean;
+  activePid: number;
+  restartLsn: string;
+  confirmedFlushLsn: string;
+  walStatus: string;
+  retainedBytes: number;
+}
+
+export interface PgPublicationInfo {
+  database: string;
+  pubName: string;
+  allTables: boolean;
+  insert: boolean;
+  update: boolean;
+  delete: boolean;
+  truncate: boolean;
+  tableCount: number;
+  tables: string[];
+}
+
+export interface PgSubscriptionInfo {
+  database: string;
+  subName: string;
+  enabled: boolean;
+  pid: number;
+  receivedLsn: string;
+  latestEndLsn: string;
+  lastMsgSendTime: string;
+  lastMsgReceiptTime: string;
+}
+
+export interface PgWalReceiverInfo {
+  status: string;
+  senderHost: string;
+  senderPort: number;
+  slotName: string;
+  receivedLsn: string;
+  latestEndLsn: string;
+  lastMsgReceiptTime: string;
+}
+
+export interface PgActiveStreamInfo {
+  pid: number;
+  database: string;
+  usename: string;
+  applicationName: string;
+  clientAddr: string;
+  backendType: string;
+  state: string;
+  backendStart: string;
+  query: string;
+}
+
+export interface PgDatabaseSyncStatus {
+  database: string;
+  sizeBytes: number;
+  syncType: string;
+  syncState: string;
+  syncMode: string;
+  targets: string[];
+  lagBytes: number;
+  publicationCount: number;
+  subscriptionCount: number;
+  slotCount: number;
+}
+
+export interface PgSubTableSync {
+  subName: string;
+  schema: string;
+  tableName: string;
+  syncState: string;
+  syncStateRaw: string;
+  lsn: string;
+}
+
+export interface PgPublishedTableHealth {
+  pubName: string;
+  schema: string;
+  tableName: string;
+  replicaIdentity: string;
+  hasPrimaryKey: boolean;
+  warning?: string;
+}
+
+export interface PgSubscriptionErrorStat {
+  subName: string;
+  applyErrorCount: number;
+  syncErrorCount: number;
+  statsReset: string;
+}
+
+export interface PgDbConflictStat {
+  database: string;
+  conflTablespace: number;
+  conflLock: number;
+  conflSnapshot: number;
+  conflBufferpin: number;
+  conflDeadlock: number;
+  totalConflicts: number;
+}
+
+export interface PgWalHealthInfo {
+  walDirBytes: number;
+  walFileCount: number;
+  walKeepSize: string;
+  maxSlotWalKeepSize: string;
+  archiveMode: string;
+  archivedCount: number;
+  failedCount: number;
+  lastArchivedWal: string;
+  lastArchivedTime: string;
+  lastFailedWal: string;
+}
+
+export interface PgSyncOverview {
+  serverRole: string;
+  isInRecovery: boolean;
+  walLevel: string;
+  synchronousCommit: string;
+  synchronousStandbyNames: string;
+  currentWalLsn: string;
+  replayPaused: boolean;
+  maxWalSenders: number;
+  maxReplicationSlots: number;
+  walReceiver?: PgWalReceiverInfo;
+  walHealth: PgWalHealthInfo;
+  senders: PgReplicationSender[];
+  slots: PgReplicationSlot[];
+  publications: PgPublicationInfo[];
+  subscriptions: PgSubscriptionInfo[];
+  subTableSyncs: PgSubTableSync[];
+  publishedTables: PgPublishedTableHealth[];
+  subErrors: PgSubscriptionErrorStat[];
+  dbConflicts: PgDbConflictStat[];
+  activeStreams: PgActiveStreamInfo[];
+  databases: PgDatabaseSyncStatus[];
+  checkedAt: string;
+}
+
 export interface BackupProgressEvent {
   jobId: string;
   bytesWritten: number;
@@ -202,6 +389,8 @@ export interface LogicalBackupRequest {
   filterRules: BackupFilterRule[];
   generateChecksum: boolean;
   extraArgs: string;
+  executionMode?: 'local' | 'remote_ssh';
+  pathLocation?: 'local' | 'remote_vps';
 }
 
 export interface TablespaceMapping {
@@ -224,6 +413,7 @@ export interface PhysicalBackupRequest {
   combineSourceDirs: string[];
   verifyBackupDir: string;
   verifyNoParseWals: boolean;
+  pathLocation?: 'local' | 'remote_vps';
 }
 
 export interface TocEntry {
@@ -247,6 +437,7 @@ export interface RestoreRequest {
   exitOnError: boolean;
   parallelJobs: number;
   noOwner: boolean;
+  restoreRole: string;
   noPrivileges: boolean;
   noTablespaces: boolean;
   contentMode: 'full' | 'schema_only' | 'data_only';
@@ -263,6 +454,9 @@ export interface RestoreRequest {
   boostMem: string;
   runAnalyzeAfter: boolean;
   extraArgs: string;
+  executionMode?: 'local' | 'remote_ssh';
+  pathLocation?: 'local' | 'remote_vps';
+  safetySnapshotBeforeRestore?: boolean;
 }
 
 export interface BackupCommandPreview {

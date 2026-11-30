@@ -1,9 +1,11 @@
 package livedb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -19,12 +21,73 @@ func rbacCtx(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, rbacQueryTimeout)
 }
 
+func (c *Client) getRbacDBLocked() *sql.DB {
+	if c.rbacTargetDB != "" && c.rbacDB != nil {
+		return c.rbacDB
+	}
+	return c.db
+}
+
+// SetPgRbacTargetDatabase switches the active database used by Security & RBAC Studio
+// (schemas, tables, sequences, functions, default privileges, RLS policies, and DDL execution).
+func (c *Client) SetPgRbacTargetDatabase(ctx context.Context, dbName string) error {
+	c.mu.Lock()
+	baseDB := c.db
+	cfg := c.config
+	c.mu.Unlock()
+
+	if baseDB == nil {
+		return fmt.Errorf("no active database connection")
+	}
+
+	target := strings.TrimSpace(dbName)
+	if target == "" || strings.EqualFold(target, strings.TrimSpace(cfg.Database)) {
+		c.mu.Lock()
+		if c.rbacDB != nil {
+			_ = c.rbacDB.Close()
+			c.rbacDB = nil
+		}
+		c.rbacTargetDB = ""
+		c.mu.Unlock()
+		return nil
+	}
+
+	c.mu.RLock()
+	alreadySame := strings.EqualFold(c.rbacTargetDB, target) && c.rbacDB != nil
+	c.mu.RUnlock()
+	if alreadySame {
+		return nil
+	}
+
+	cfg.Database = target
+	connStr := buildPostgresConnStr(cfg, "PlanIQ-RBAC")
+	newDB, err := sql.Open("pgx", connStr)
+	if err != nil {
+		return fmt.Errorf("open RBAC target database %q: %w", target, err)
+	}
+	pingCtx, cancel := rbacCtx(ctx)
+	defer cancel()
+	if err := newDB.PingContext(pingCtx); err != nil {
+		_ = newDB.Close()
+		return fmt.Errorf("connect to RBAC target database %q: %w", target, err)
+	}
+
+	c.mu.Lock()
+	if c.rbacDB != nil {
+		_ = c.rbacDB.Close()
+	}
+	c.rbacDB = newDB
+	c.rbacTargetDB = target
+	c.mu.Unlock()
+	return nil
+}
+
 // ─── Roles ────────────────────────────────────────────────────────────────────
 
 // PgGetAllRoles returns every role in the cluster with membership info.
 func (c *Client) PgGetAllRoles(ctx context.Context) ([]PgRole, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -100,7 +163,7 @@ ORDER BY r.rolcanlogin DESC, r.rolname;`
 // PgGetTablePrivilegesForRole returns table/view-level grants for a role.
 func (c *Client) PgGetTablePrivilegesForRole(ctx context.Context, roleName string) ([]PgObjectPrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -156,7 +219,7 @@ ORDER BY tp.table_schema, tp.table_name, tp.privilege_type, tp.grantee;`
 // PgGetSchemaPrivilegesForRole returns schema-level ACL entries (direct and inherited) for a role.
 func (c *Client) PgGetSchemaPrivilegesForRole(ctx context.Context, roleName string) ([]PgSchemaPrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -201,7 +264,7 @@ ORDER BY n.nspname;`
 // PgGetDatabasePrivilegesForRole returns database-level ACL entries (direct and inherited) for a role.
 func (c *Client) PgGetDatabasePrivilegesForRole(ctx context.Context, roleName string) ([]PgDatabasePrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -246,7 +309,7 @@ ORDER BY d.datname;`
 // PgGetColumnPrivileges returns column-level grants for a specific role + table.
 func (c *Client) PgGetColumnPrivileges(ctx context.Context, roleName, schema, table string) ([]PgColumnPrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -286,7 +349,7 @@ ORDER BY table_schema, table_name, column_name, privilege_type;`
 // PgGetTableColumns returns all column names of a given table/view ordered by ordinal position.
 func (c *Client) PgGetTableColumns(ctx context.Context, schema, table string) ([]string, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -322,7 +385,7 @@ ORDER BY ordinal_position;`
 // PgGetSequencePrivilegesForRole returns sequence-level ACL entries for a role.
 func (c *Client) PgGetSequencePrivilegesForRole(ctx context.Context, roleName string) ([]PgObjectPrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -372,7 +435,7 @@ ORDER BY n.nspname, c.relname, acl.privilege_type;`
 // PgGetFunctionPrivilegesForRole returns function/procedure EXECUTE grants (direct and inherited) for a role.
 func (c *Client) PgGetFunctionPrivilegesForRole(ctx context.Context, roleName string) ([]PgObjectPrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -422,7 +485,7 @@ ORDER BY n.nspname, sig;`
 // PgGetSecurableObjects returns all databases, user schemas, tables/views, sequences, and functions.
 func (c *Client) PgGetSecurableObjects(ctx context.Context) (*PgSecurableCatalog, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -541,7 +604,7 @@ ORDER BY n.nspname, sig;`); err == nil {
 // PgGetDefaultPrivileges returns all ALTER DEFAULT PRIVILEGES rules.
 func (c *Client) PgGetDefaultPrivileges(ctx context.Context) ([]PgDefaultPrivilege, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -599,7 +662,7 @@ ORDER BY for_role, object_type, grantee;`
 // PgGetRLSPolicies returns all RLS policies in the connected database.
 func (c *Client) PgGetRLSPolicies(ctx context.Context) ([]PgRLSPolicy, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -666,7 +729,7 @@ ORDER BY n.nspname, c.relname, p.polname;`
 // PgGetRLSTableStatuses returns RLS enabled/force status for all tables.
 func (c *Client) PgGetRLSTableStatuses(ctx context.Context) ([]PgRLSTableStatus, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -705,7 +768,7 @@ ORDER BY n.nspname, c.relname;`
 // PgGetForeignDataWrappers returns all FDW definitions.
 func (c *Client) PgGetForeignDataWrappers(ctx context.Context) ([]PgForeignDataWrapper, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -758,7 +821,7 @@ ORDER BY fdw.fdwname;`
 // PgGetForeignServers returns all foreign server definitions.
 func (c *Client) PgGetForeignServers(ctx context.Context) ([]PgForeignServer, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -814,7 +877,7 @@ ORDER BY fs.srvname;`
 // Passwords in options are redacted.
 func (c *Client) PgGetUserMappings(ctx context.Context, serverName string) ([]PgUserMapping, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -861,7 +924,7 @@ ORDER BY srvname, local_role;`
 // PgGetRoleParamSettings returns all ALTER ROLE SET overrides for a role (or all roles if roleName="").
 func (c *Client) PgGetRoleParamSettings(ctx context.Context, roleName string) ([]PgRoleParamSetting, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -1081,7 +1144,7 @@ func (c *Client) PgRunSecurityAudit(ctx context.Context) ([]SecurityAuditFinding
 	}
 
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db != nil {
 		qCtx, cancel := rbacCtx(ctx)
@@ -1209,7 +1272,7 @@ ORDER BY rolname;`); errExp == nil {
 // It always resets the role before closing the connection, even on error.
 func (c *Client) PgRunImpersonatedQuery(ctx context.Context, roleName, query string) (*PgQueryResult, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	c.mu.RUnlock()
 	if db == nil {
 		return nil, fmt.Errorf("no active database connection")
@@ -1220,7 +1283,7 @@ func (c *Client) PgRunImpersonatedQuery(ctx context.Context, roleName, query str
 // PgRunImpersonatedQueryInDB runs an impersonated query against a specific target database.
 func (c *Client) PgRunImpersonatedQueryInDB(ctx context.Context, roleName, dbName, query string) (*PgQueryResult, error) {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	cfg := c.config
 	c.mu.RUnlock()
 	if db == nil {
@@ -1308,7 +1371,7 @@ func runImpersonatedQueryOnDB(ctx context.Context, db *sql.DB, roleName, query s
 // Each statement runs inside a single READ WRITE transaction while keeping Live Radar read-only.
 func (c *Client) PgExecuteRbacScript(ctx context.Context, ddl string) error {
 	c.mu.RLock()
-	db := c.db
+	db := c.getRbacDBLocked()
 	allowWrite := c.config.AllowRbacWrite
 	c.mu.RUnlock()
 	if !allowWrite {
@@ -1323,25 +1386,110 @@ func (c *Client) PgExecuteRbacScript(ctx context.Context, ddl string) error {
 		return fmt.Errorf("no executable SQL statements found in DDL script")
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
 	tx, err := db.BeginTx(execCtx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	if _, err := tx.ExecContext(execCtx, "SET TRANSACTION READ WRITE"); err != nil {
-		_ = tx.Rollback()
-		return fmt.Errorf("enable read-write transaction: %w", err)
-	}
 
-	for _, stmt := range stmts {
-		if _, err := tx.ExecContext(execCtx, stmt); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("execute DDL statement %q: %w", truncate(stmt, 80), err)
-		}
+	// Execute all statements in a single simple-protocol batch round-trip so high-latency
+	// SSH-tunneled connections don't pay 1 RTT per statement (e.g. 84 stmts in ~0.3s vs ~25s).
+	batchSQL := "SET TRANSACTION READ WRITE;\n" + strings.Join(stmts, ";\n") + ";"
+	if _, err := tx.ExecContext(execCtx, batchSQL); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("execute DDL batch (%d statements): %w", len(stmts), err)
 	}
 	return tx.Commit()
+}
+
+// PgExecuteRbacScriptWithMode executes a DDL script either locally (via the active/tunneled
+// pgx connection) or directly on the remote VPS over SSH using psql ("remote_ssh").
+func (c *Client) PgExecuteRbacScriptWithMode(ctx context.Context, ddl string, mode string) error {
+	if !strings.EqualFold(strings.TrimSpace(mode), "remote_ssh") {
+		return c.PgExecuteRbacScript(ctx, ddl)
+	}
+
+	c.mu.RLock()
+	allowWrite := c.config.AllowRbacWrite
+	cfg := c.config
+	targetDB := c.rbacTargetDB
+	if targetDB == "" {
+		targetDB = cfg.Database
+	}
+	if targetDB == "" {
+		targetDB = "postgres"
+	}
+	tunnel := c.activeTunnel
+	connected := c.status.Connected
+	c.mu.RUnlock()
+
+	if !allowWrite {
+		return fmt.Errorf("RBAC write access is disabled for this connection. Enable 'Write for RBAC' in Connections (and re-enter the password) to apply DDL")
+	}
+	if !connected || tunnel == nil || tunnel.client == nil {
+		return fmt.Errorf("Direct VPS execution requires an active SSH-tunneled connection")
+	}
+
+	stmts := splitSQLStatements(ddl)
+	if len(stmts) == 0 {
+		return fmt.Errorf("no executable SQL statements found in DDL script")
+	}
+
+	remoteHost, remotePort, err := net.SplitHostPort(tunnel.TargetAddr)
+	if err != nil || remoteHost == "" {
+		remoteHost = "127.0.0.1"
+		remotePort = "5432"
+	}
+
+	wrappedSQL := "BEGIN;\nSET TRANSACTION READ WRITE;\n" + strings.Join(stmts, ";\n") + ";\nCOMMIT;\n"
+
+	session, err := tunnel.client.NewSession()
+	if err != nil {
+		return fmt.Errorf("open SSH session: %w", err)
+	}
+	defer session.Close()
+
+	var stdoutBuf, stderrBuf bytes.Buffer
+	session.Stdin = strings.NewReader(wrappedSQL)
+	session.Stdout = &stdoutBuf
+	session.Stderr = &stderrBuf
+
+	cmd := fmt.Sprintf(
+		"PGPASSWORD=%s psql -h %s -p %s -U %s -d %s -v ON_ERROR_STOP=1 -q -f -",
+		shellQuoteSSH(cfg.Password),
+		shellQuoteSSH(remoteHost),
+		shellQuoteSSH(remotePort),
+		shellQuoteSSH(cfg.Username),
+		shellQuoteSSH(targetDB),
+	)
+
+	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- session.Run(cmd)
+	}()
+
+	select {
+	case <-execCtx.Done():
+		_ = session.Close()
+		return fmt.Errorf("remote VPS psql execution timed out or was cancelled: %w", execCtx.Err())
+	case runErr := <-done:
+		if runErr != nil {
+			errText := strings.TrimSpace(stderrBuf.String())
+			if errText == "" {
+				errText = strings.TrimSpace(stdoutBuf.String())
+			}
+			if errText != "" {
+				return fmt.Errorf("remote VPS psql failed: %s (%w)", errText, runErr)
+			}
+			return fmt.Errorf("remote VPS psql failed: %w", runErr)
+		}
+		return nil
+	}
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────

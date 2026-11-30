@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -17,6 +18,10 @@ import (
 type Client struct {
 	mu                  sync.RWMutex
 	db                  *sql.DB
+	rbacTargetDB        string
+	rbacDB              *sql.DB
+	activeTunnel        *SSHTunnel
+	consoles            map[string]*SSHConsoleSession
 	engine              string // "sqlserver" or "postgresql"
 	config              ConnectionConfig
 	status              ConnectionStatus
@@ -209,10 +214,20 @@ func (c *Client) Connect(ctx context.Context, cfg ConnectionConfig) (*Connection
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// If already connected, close previous
+	// If already connected, close previous DB, RBAC DB, SSH console, and SSH tunnel
+	if c.rbacDB != nil {
+		_ = c.rbacDB.Close()
+		c.rbacDB = nil
+	}
+	c.rbacTargetDB = ""
 	if c.db != nil {
 		_ = c.db.Close()
 		c.db = nil
+	}
+	c.closeAllConsolesLocked()
+	if c.activeTunnel != nil {
+		c.activeTunnel.Close()
+		c.activeTunnel = nil
 	}
 
 	// Demo mode is prohibited - only real database connections allowed
@@ -223,13 +238,47 @@ func (c *Client) Connect(ctx context.Context, cfg ConnectionConfig) (*Connection
 	engine := resolveEngine(cfg)
 	cfg.Engine = engine
 
+	var newTunnel *SSHTunnel
+	if cfg.SSHTunnel != nil && cfg.SSHTunnel.Enabled {
+		targetPort := cfg.Port
+		if targetPort == 0 {
+			if engine == "postgresql" {
+				targetPort = 5432
+			} else {
+				targetPort = 1433
+			}
+		}
+		tun, tErr := StartSSHTunnel(ctx, *cfg.SSHTunnel, cfg.Server, targetPort)
+		if tErr != nil {
+			c.status = ConnectionStatus{
+				Connected:    false,
+				ServerType:   engine,
+				ErrorMessage: tErr.Error(),
+			}
+			return &c.status, tErr
+		}
+		newTunnel = tun
+		cfg.Server = "127.0.0.1"
+		cfg.Port = tun.LocalPort
+	}
+
 	if engine == "postgresql" {
 		db, st, err := openAndPingPostgres(ctx, cfg, "PlanIQ-Live-Radar")
 		if err != nil {
+			if newTunnel != nil {
+				newTunnel.Close()
+			}
 			c.status = *st
 			return &c.status, err
 		}
+		st.Environment = cfg.Environment
+		if newTunnel != nil {
+			st.SshTunneled = true
+			st.SshTarget = newTunnel.SSHLabel
+			st.AllowSshConsole = cfg.SSHTunnel != nil && cfg.SSHTunnel.AllowConsole
+		}
 		c.db = db
+		c.activeTunnel = newTunnel
 		c.engine = "postgresql"
 		c.config = cfg
 		c.status = *st
@@ -278,6 +327,9 @@ func (c *Client) Connect(ctx context.Context, cfg ConnectionConfig) (*Connection
 
 	db, err := sql.Open("sqlserver", connStr)
 	if err != nil {
+		if newTunnel != nil {
+			newTunnel.Close()
+		}
 		c.status = ConnectionStatus{
 			Connected:    false,
 			ServerType:   "sqlserver",
@@ -347,6 +399,7 @@ func (c *Client) Connect(ctx context.Context, cfg ConnectionConfig) (*Connection
 	}
 
 	c.db = db
+	c.activeTunnel = newTunnel
 	c.engine = "sqlserver"
 	c.config = cfg
 	c.status = ConnectionStatus{
@@ -359,6 +412,15 @@ func (c *Client) Connect(ctx context.Context, cfg ConnectionConfig) (*Connection
 		IsReadOnly:     true,
 		IsDemo:         false,
 		ServerType:     "sqlserver",
+		SshTunneled:    newTunnel != nil,
+		SshTarget: func() string {
+			if newTunnel != nil {
+				return newTunnel.SSHLabel
+			}
+			return ""
+		}(),
+		AllowSshConsole: newTunnel != nil && cfg.SSHTunnel != nil && cfg.SSHTunnel.AllowConsole,
+		Environment:     cfg.Environment,
 	}
 
 	return &c.status, nil
@@ -373,10 +435,38 @@ func (c *Client) TestConnection(ctx context.Context, cfg ConnectionConfig) (*Con
 	engine := resolveEngine(cfg)
 	cfg.Engine = engine
 
+	var tempTun *SSHTunnel
+	if cfg.SSHTunnel != nil && cfg.SSHTunnel.Enabled {
+		targetPort := cfg.Port
+		if targetPort == 0 {
+			if engine == "postgresql" {
+				targetPort = 5432
+			} else {
+				targetPort = 1433
+			}
+		}
+		tun, tErr := StartSSHTunnel(ctx, *cfg.SSHTunnel, cfg.Server, targetPort)
+		if tErr != nil {
+			return &ConnectionStatus{
+				Connected:    false,
+				ServerType:   engine,
+				ErrorMessage: tErr.Error(),
+			}, tErr
+		}
+		tempTun = tun
+		defer tempTun.Close()
+		cfg.Server = "127.0.0.1"
+		cfg.Port = tun.LocalPort
+	}
+
 	if engine == "postgresql" {
 		db, st, err := openAndPingPostgres(ctx, cfg, "PlanIQ-Test-Connection")
 		if db != nil {
 			_ = db.Close()
+		}
+		if err == nil && tempTun != nil {
+			st.SshTunneled = true
+			st.SshTarget = tempTun.SSHLabel
 		}
 		return st, err
 	}
@@ -505,9 +595,19 @@ func (c *Client) Disconnect() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.rbacDB != nil {
+		_ = c.rbacDB.Close()
+		c.rbacDB = nil
+	}
+	c.rbacTargetDB = ""
 	if c.db != nil {
 		_ = c.db.Close()
 		c.db = nil
+	}
+	c.closeAllConsolesLocked()
+	if c.activeTunnel != nil {
+		c.activeTunnel.Close()
+		c.activeTunnel = nil
 	}
 	c.engine = ""
 	c.status = ConnectionStatus{
@@ -532,4 +632,18 @@ func (c *Client) GetActiveConfig() (ConnectionConfig, bool) {
 		return ConnectionConfig{}, false
 	}
 	return c.config, true
+}
+
+// GetActiveSSHTunnelTarget returns the active SSH client and remote DB host/port if connected via SSH tunnel.
+func (c *Client) GetActiveSSHTunnelTarget() (interface{}, string, string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.activeTunnel == nil || c.activeTunnel.client == nil || !c.status.Connected {
+		return nil, "", "", false
+	}
+	h, p, err := net.SplitHostPort(c.activeTunnel.TargetAddr)
+	if err != nil {
+		return c.activeTunnel.client, "127.0.0.1", "5432", true
+	}
+	return c.activeTunnel.client, h, p, true
 }

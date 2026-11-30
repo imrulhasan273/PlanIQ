@@ -144,6 +144,36 @@ export namespace advisor {
 
 export namespace configdb {
 	
+	export class SSHTunnelConfig {
+	    enabled: boolean;
+	    host: string;
+	    port: number;
+	    username: string;
+	    authType: string;
+	    privateKeyPath?: string;
+	    passphrase?: string;
+	    password?: string;
+	    strictHostKey?: boolean;
+	    allowConsole?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHTunnelConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.authType = source["authType"];
+	        this.privateKeyPath = source["privateKeyPath"];
+	        this.passphrase = source["passphrase"];
+	        this.password = source["password"];
+	        this.strictHostKey = source["strictHostKey"];
+	        this.allowConsole = source["allowConsole"];
+	    }
+	}
 	export class DBConnectionProfile {
 	    id: string;
 	    name: string;
@@ -161,6 +191,8 @@ export namespace configdb {
 	    engine: string;
 	    allowRbacWrite: boolean;
 	    allowBackupRestore: boolean;
+	    environment?: string;
+	    sshTunnel?: SSHTunnelConfig;
 	    createdAt: string;
 	    updatedAt: string;
 	
@@ -186,9 +218,29 @@ export namespace configdb {
 	        this.engine = source["engine"];
 	        this.allowRbacWrite = source["allowRbacWrite"];
 	        this.allowBackupRestore = source["allowBackupRestore"];
+	        this.environment = source["environment"];
+	        this.sshTunnel = this.convertValues(source["sshTunnel"], SSHTunnelConfig);
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class PgBackupJobRecord {
 	    id: string;
@@ -250,6 +302,59 @@ export namespace configdb {
 	        this.name = source["name"];
 	        this.kind = source["kind"];
 	        this.payloadJson = source["payloadJson"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class SSHCustomCommand {
+	    id: string;
+	    name: string;
+	    command: string;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHCustomCommand(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.command = source["command"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	
+	export class SqlScratchpadItem {
+	    id: string;
+	    kind: string;
+	    title: string;
+	    engine: string;
+	    sqlText: string;
+	    databaseName: string;
+	    durationMs: number;
+	    rowCount: number;
+	    pinned: boolean;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SqlScratchpadItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.title = source["title"];
+	        this.engine = source["engine"];
+	        this.sqlText = source["sqlText"];
+	        this.databaseName = source["databaseName"];
+	        this.durationMs = source["durationMs"];
+	        this.rowCount = source["rowCount"];
+	        this.pinned = source["pinned"];
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
 	    }
@@ -419,6 +524,36 @@ export namespace livedb {
 	        this.contextSwitchesPerSec = source["contextSwitchesPerSec"];
 	    }
 	}
+	export class SSHTunnelConfig {
+	    enabled: boolean;
+	    host: string;
+	    port: number;
+	    username: string;
+	    authType: string;
+	    privateKeyPath?: string;
+	    passphrase?: string;
+	    password?: string;
+	    strictHostKey?: boolean;
+	    allowConsole?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHTunnelConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.authType = source["authType"];
+	        this.privateKeyPath = source["privateKeyPath"];
+	        this.passphrase = source["passphrase"];
+	        this.password = source["password"];
+	        this.strictHostKey = source["strictHostKey"];
+	        this.allowConsole = source["allowConsole"];
+	    }
+	}
 	export class ConnectionConfig {
 	    engine?: string;
 	    server: string;
@@ -433,6 +568,8 @@ export namespace livedb {
 	    timeoutSeconds: number;
 	    allowRbacWrite?: boolean;
 	    allowBackupRestore?: boolean;
+	    environment?: string;
+	    sshTunnel?: SSHTunnelConfig;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConnectionConfig(source);
@@ -453,7 +590,27 @@ export namespace livedb {
 	        this.timeoutSeconds = source["timeoutSeconds"];
 	        this.allowRbacWrite = source["allowRbacWrite"];
 	        this.allowBackupRestore = source["allowBackupRestore"];
+	        this.environment = source["environment"];
+	        this.sshTunnel = this.convertValues(source["sshTunnel"], SSHTunnelConfig);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ConnectionStatus {
 	    connected: boolean;
@@ -465,6 +622,10 @@ export namespace livedb {
 	    isReadOnly: boolean;
 	    allowRbacWrite?: boolean;
 	    allowBackupRestore?: boolean;
+	    environment?: string;
+	    sshTunneled?: boolean;
+	    sshTarget?: string;
+	    allowSshConsole?: boolean;
 	    isDemo: boolean;
 	    errorMessage?: string;
 	    serverType?: string;
@@ -484,6 +645,10 @@ export namespace livedb {
 	        this.isReadOnly = source["isReadOnly"];
 	        this.allowRbacWrite = source["allowRbacWrite"];
 	        this.allowBackupRestore = source["allowBackupRestore"];
+	        this.environment = source["environment"];
+	        this.sshTunneled = source["sshTunneled"];
+	        this.sshTarget = source["sshTarget"];
+	        this.allowSshConsole = source["allowSshConsole"];
 	        this.isDemo = source["isDemo"];
 	        this.errorMessage = source["errorMessage"];
 	        this.serverType = source["serverType"];
@@ -710,6 +875,124 @@ export namespace livedb {
 	        this.memoryUsageKb = source["memoryUsageKb"];
 	        this.lastQueryText = source["lastQueryText"];
 	    }
+	}
+	export class LinuxGroupInfo {
+	    name: string;
+	    gid: number;
+	    members: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new LinuxGroupInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.gid = source["gid"];
+	        this.members = source["members"];
+	    }
+	}
+	export class LinuxSudoRule {
+	    file: string;
+	    content: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LinuxSudoRule(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.file = source["file"];
+	        this.content = source["content"];
+	    }
+	}
+	export class LinuxUserInfo {
+	    username: string;
+	    uid: number;
+	    gid: number;
+	    fullName: string;
+	    homeDir: string;
+	    shell: string;
+	    groups: string[];
+	    hasSudo: boolean;
+	    isRoot: boolean;
+	    lockStatus: string;
+	    sshKeyCount: number;
+	    sshKeyPreviews: string[];
+	    allowedInSsh: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LinuxUserInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.username = source["username"];
+	        this.uid = source["uid"];
+	        this.gid = source["gid"];
+	        this.fullName = source["fullName"];
+	        this.homeDir = source["homeDir"];
+	        this.shell = source["shell"];
+	        this.groups = source["groups"];
+	        this.hasSudo = source["hasSudo"];
+	        this.isRoot = source["isRoot"];
+	        this.lockStatus = source["lockStatus"];
+	        this.sshKeyCount = source["sshKeyCount"];
+	        this.sshKeyPreviews = source["sshKeyPreviews"];
+	        this.allowedInSsh = source["allowedInSsh"];
+	    }
+	}
+	export class LinuxUsersOverview {
+	    hostname: string;
+	    currentUser: string;
+	    permitRootLogin: string;
+	    passwordAuth: string;
+	    allowUsers: string[];
+	    users: LinuxUserInfo[];
+	    groups: LinuxGroupInfo[];
+	    sudoRules: LinuxSudoRule[];
+	    ufwStatus: string;
+	    pgHbaPath: string;
+	    pgHbaRules: string[];
+	    notes: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new LinuxUsersOverview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hostname = source["hostname"];
+	        this.currentUser = source["currentUser"];
+	        this.permitRootLogin = source["permitRootLogin"];
+	        this.passwordAuth = source["passwordAuth"];
+	        this.allowUsers = source["allowUsers"];
+	        this.users = this.convertValues(source["users"], LinuxUserInfo);
+	        this.groups = this.convertValues(source["groups"], LinuxGroupInfo);
+	        this.sudoRules = this.convertValues(source["sudoRules"], LinuxSudoRule);
+	        this.ufwStatus = source["ufwStatus"];
+	        this.pgHbaPath = source["pgHbaPath"];
+	        this.pgHbaRules = source["pgHbaRules"];
+	        this.notes = source["notes"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class LiveBlockingSession {
 	    rootBlockerSpid: number;
@@ -1781,6 +2064,199 @@ export namespace livedb {
 	        this.planXml = source["planXml"];
 	    }
 	}
+	export class ReadOnlyQueryResult {
+	    columns: string[];
+	    rows: string[][];
+	    rowCount: number;
+	    truncated: boolean;
+	    durationMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReadOnlyQueryResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.columns = source["columns"];
+	        this.rows = source["rows"];
+	        this.rowCount = source["rowCount"];
+	        this.truncated = source["truncated"];
+	        this.durationMs = source["durationMs"];
+	    }
+	}
+	export class RemoteFileEntry {
+	    name: string;
+	    path: string;
+	    isDir: boolean;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RemoteFileEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.isDir = source["isDir"];
+	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
+	export class RemoteDirListing {
+	    currentDir: string;
+	    parentDir: string;
+	    entries: RemoteFileEntry[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RemoteDirListing(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentDir = source["currentDir"];
+	        this.parentDir = source["parentDir"];
+	        this.entries = this.convertValues(source["entries"], RemoteFileEntry);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class SSHConfigAlias {
+	    alias: string;
+	    hostName: string;
+	    port: number;
+	    user: string;
+	    identityFile?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHConfigAlias(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.alias = source["alias"];
+	        this.hostName = source["hostName"];
+	        this.port = source["port"];
+	        this.user = source["user"];
+	        this.identityFile = source["identityFile"];
+	    }
+	}
+	
+	
+	export class SchemaDiffItem {
+	    category: string;
+	    action: string;
+	    schema: string;
+	    table: string;
+	    objectName: string;
+	    sourceDef?: string;
+	    targetDef?: string;
+	    safeDdl?: string;
+	    isBreaking?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SchemaDiffItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.category = source["category"];
+	        this.action = source["action"];
+	        this.schema = source["schema"];
+	        this.table = source["table"];
+	        this.objectName = source["objectName"];
+	        this.sourceDef = source["sourceDef"];
+	        this.targetDef = source["targetDef"];
+	        this.safeDdl = source["safeDdl"];
+	        this.isBreaking = source["isBreaking"];
+	    }
+	}
+	export class SchemaDiffSummary {
+	    tablesAdded: number;
+	    tablesRemoved: number;
+	    tablesModified: number;
+	    indexesAdded: number;
+	    indexesRemoved: number;
+	    indexesChanged: number;
+	    constraintsAdded: number;
+	    constraintsRemoved: number;
+	    constraintsChanged: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SchemaDiffSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tablesAdded = source["tablesAdded"];
+	        this.tablesRemoved = source["tablesRemoved"];
+	        this.tablesModified = source["tablesModified"];
+	        this.indexesAdded = source["indexesAdded"];
+	        this.indexesRemoved = source["indexesRemoved"];
+	        this.indexesChanged = source["indexesChanged"];
+	        this.constraintsAdded = source["constraintsAdded"];
+	        this.constraintsRemoved = source["constraintsRemoved"];
+	        this.constraintsChanged = source["constraintsChanged"];
+	    }
+	}
+	export class SchemaDiffReport {
+	    sourceLabel: string;
+	    targetLabel: string;
+	    sourceEnv?: string;
+	    targetEnv?: string;
+	    summary: SchemaDiffSummary;
+	    items: SchemaDiffItem[];
+	    combinedSafeSql: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SchemaDiffReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceLabel = source["sourceLabel"];
+	        this.targetLabel = source["targetLabel"];
+	        this.sourceEnv = source["sourceEnv"];
+	        this.targetEnv = source["targetEnv"];
+	        this.summary = this.convertValues(source["summary"], SchemaDiffSummary);
+	        this.items = this.convertValues(source["items"], SchemaDiffItem);
+	        this.combinedSafeSql = source["combinedSafeSql"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	
 	export class SecurityAuditFinding {
 	    checkName: string;
@@ -2135,6 +2611,26 @@ export namespace livedb {
 
 export namespace main {
 	
+	export class ConnectionPingResult {
+	    id: string;
+	    ok: boolean;
+	    latencyMs: number;
+	    sshOk: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnectionPingResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.ok = source["ok"];
+	        this.latencyMs = source["latencyMs"];
+	        this.sshOk = source["sshOk"];
+	        this.error = source["error"];
+	    }
+	}
 	export class SelectedPlanFile {
 	    path: string;
 	    name: string;
@@ -2294,6 +2790,30 @@ export namespace pgbackup {
 	        this.warnings = source["warnings"];
 	    }
 	}
+	export class BackupFileEntry {
+	    name: string;
+	    path: string;
+	    kind: string;
+	    sizeBytes: number;
+	    modTime: string;
+	    hasSha256: boolean;
+	    isEncrypted: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupFileEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.kind = source["kind"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modTime = source["modTime"];
+	        this.hasSha256 = source["hasSha256"];
+	        this.isEncrypted = source["isEncrypted"];
+	    }
+	}
 	export class BackupFilterRule {
 	    action: string;
 	    objectType: string;
@@ -2308,6 +2828,78 @@ export namespace pgbackup {
 	        this.action = source["action"];
 	        this.objectType = source["objectType"];
 	        this.pattern = source["pattern"];
+	    }
+	}
+	export class BackupScheduleRule {
+	    id: string;
+	    name: string;
+	    database: string;
+	    format: string;
+	    compression: string;
+	    outputDir: string;
+	    intervalMinutes: number;
+	    retentionDays: number;
+	    offsiteTarget?: string;
+	    encryptPassphrase?: string;
+	    autoTestRestore?: boolean;
+	    webhookUrl?: string;
+	    enabled: boolean;
+	    lastRunAt?: string;
+	    lastStatus?: string;
+	    lastError?: string;
+	    nextRunAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupScheduleRule(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.database = source["database"];
+	        this.format = source["format"];
+	        this.compression = source["compression"];
+	        this.outputDir = source["outputDir"];
+	        this.intervalMinutes = source["intervalMinutes"];
+	        this.retentionDays = source["retentionDays"];
+	        this.offsiteTarget = source["offsiteTarget"];
+	        this.encryptPassphrase = source["encryptPassphrase"];
+	        this.autoTestRestore = source["autoTestRestore"];
+	        this.webhookUrl = source["webhookUrl"];
+	        this.enabled = source["enabled"];
+	        this.lastRunAt = source["lastRunAt"];
+	        this.lastStatus = source["lastStatus"];
+	        this.lastError = source["lastError"];
+	        this.nextRunAt = source["nextRunAt"];
+	    }
+	}
+	export class BackupVerifyItemResult {
+	    path: string;
+	    name: string;
+	    backupType: string;
+	    method: string;
+	    passed: boolean;
+	    objectCount?: number;
+	    sha256State: string;
+	    durationMs: number;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupVerifyItemResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.backupType = source["backupType"];
+	        this.method = source["method"];
+	        this.passed = source["passed"];
+	        this.objectCount = source["objectCount"];
+	        this.sha256State = source["sha256State"];
+	        this.durationMs = source["durationMs"];
+	        this.message = source["message"];
 	    }
 	}
 	export class ChecksumVerifyResult {
@@ -2422,6 +3014,8 @@ export namespace pgbackup {
 	    filterRules: BackupFilterRule[];
 	    generateChecksum: boolean;
 	    extraArgs: string;
+	    executionMode?: string;
+	    pathLocation?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new LogicalBackupRequest(source);
@@ -2464,6 +3058,8 @@ export namespace pgbackup {
 	        this.filterRules = this.convertValues(source["filterRules"], BackupFilterRule);
 	        this.generateChecksum = source["generateChecksum"];
 	        this.extraArgs = source["extraArgs"];
+	        this.executionMode = source["executionMode"];
+	        this.pathLocation = source["pathLocation"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2539,6 +3135,402 @@ export namespace pgbackup {
 		}
 	}
 	
+	export class PgActiveStreamInfo {
+	    pid: number;
+	    database: string;
+	    usename: string;
+	    applicationName: string;
+	    clientAddr: string;
+	    backendType: string;
+	    state: string;
+	    backendStart: string;
+	    query: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgActiveStreamInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.database = source["database"];
+	        this.usename = source["usename"];
+	        this.applicationName = source["applicationName"];
+	        this.clientAddr = source["clientAddr"];
+	        this.backendType = source["backendType"];
+	        this.state = source["state"];
+	        this.backendStart = source["backendStart"];
+	        this.query = source["query"];
+	    }
+	}
+	
+	export class PgDatabaseSyncStatus {
+	    database: string;
+	    sizeBytes: number;
+	    syncType: string;
+	    syncState: string;
+	    syncMode: string;
+	    targets: string[];
+	    lagBytes: number;
+	    publicationCount: number;
+	    subscriptionCount: number;
+	    slotCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgDatabaseSyncStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.database = source["database"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.syncType = source["syncType"];
+	        this.syncState = source["syncState"];
+	        this.syncMode = source["syncMode"];
+	        this.targets = source["targets"];
+	        this.lagBytes = source["lagBytes"];
+	        this.publicationCount = source["publicationCount"];
+	        this.subscriptionCount = source["subscriptionCount"];
+	        this.slotCount = source["slotCount"];
+	    }
+	}
+	export class PgDbConflictStat {
+	    database: string;
+	    conflTablespace: number;
+	    conflLock: number;
+	    conflSnapshot: number;
+	    conflBufferpin: number;
+	    conflDeadlock: number;
+	    totalConflicts: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgDbConflictStat(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.database = source["database"];
+	        this.conflTablespace = source["conflTablespace"];
+	        this.conflLock = source["conflLock"];
+	        this.conflSnapshot = source["conflSnapshot"];
+	        this.conflBufferpin = source["conflBufferpin"];
+	        this.conflDeadlock = source["conflDeadlock"];
+	        this.totalConflicts = source["totalConflicts"];
+	    }
+	}
+	export class PgPublicationInfo {
+	    database: string;
+	    pubName: string;
+	    allTables: boolean;
+	    insert: boolean;
+	    update: boolean;
+	    delete: boolean;
+	    truncate: boolean;
+	    tableCount: number;
+	    tables: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PgPublicationInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.database = source["database"];
+	        this.pubName = source["pubName"];
+	        this.allTables = source["allTables"];
+	        this.insert = source["insert"];
+	        this.update = source["update"];
+	        this.delete = source["delete"];
+	        this.truncate = source["truncate"];
+	        this.tableCount = source["tableCount"];
+	        this.tables = source["tables"];
+	    }
+	}
+	export class PgPublishedTableHealth {
+	    pubName: string;
+	    schema: string;
+	    tableName: string;
+	    replicaIdentity: string;
+	    hasPrimaryKey: boolean;
+	    warning?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgPublishedTableHealth(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pubName = source["pubName"];
+	        this.schema = source["schema"];
+	        this.tableName = source["tableName"];
+	        this.replicaIdentity = source["replicaIdentity"];
+	        this.hasPrimaryKey = source["hasPrimaryKey"];
+	        this.warning = source["warning"];
+	    }
+	}
+	export class PgReplicationSender {
+	    pid: number;
+	    usename: string;
+	    applicationName: string;
+	    clientAddr: string;
+	    state: string;
+	    syncState: string;
+	    sentLsn: string;
+	    writeLsn: string;
+	    flushLsn: string;
+	    replayLsn: string;
+	    writeLag: string;
+	    flushLag: string;
+	    replayLag: string;
+	    lagBytes: number;
+	    replyTime: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgReplicationSender(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.usename = source["usename"];
+	        this.applicationName = source["applicationName"];
+	        this.clientAddr = source["clientAddr"];
+	        this.state = source["state"];
+	        this.syncState = source["syncState"];
+	        this.sentLsn = source["sentLsn"];
+	        this.writeLsn = source["writeLsn"];
+	        this.flushLsn = source["flushLsn"];
+	        this.replayLsn = source["replayLsn"];
+	        this.writeLag = source["writeLag"];
+	        this.flushLag = source["flushLag"];
+	        this.replayLag = source["replayLag"];
+	        this.lagBytes = source["lagBytes"];
+	        this.replyTime = source["replyTime"];
+	    }
+	}
+	export class PgReplicationSlot {
+	    slotName: string;
+	    plugin: string;
+	    slotType: string;
+	    database: string;
+	    active: boolean;
+	    activePid: number;
+	    restartLsn: string;
+	    confirmedFlushLsn: string;
+	    walStatus: string;
+	    retainedBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgReplicationSlot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.slotName = source["slotName"];
+	        this.plugin = source["plugin"];
+	        this.slotType = source["slotType"];
+	        this.database = source["database"];
+	        this.active = source["active"];
+	        this.activePid = source["activePid"];
+	        this.restartLsn = source["restartLsn"];
+	        this.confirmedFlushLsn = source["confirmedFlushLsn"];
+	        this.walStatus = source["walStatus"];
+	        this.retainedBytes = source["retainedBytes"];
+	    }
+	}
+	export class PgSubTableSync {
+	    subName: string;
+	    schema: string;
+	    tableName: string;
+	    syncState: string;
+	    syncStateRaw: string;
+	    lsn: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgSubTableSync(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.subName = source["subName"];
+	        this.schema = source["schema"];
+	        this.tableName = source["tableName"];
+	        this.syncState = source["syncState"];
+	        this.syncStateRaw = source["syncStateRaw"];
+	        this.lsn = source["lsn"];
+	    }
+	}
+	export class PgSubscriptionErrorStat {
+	    subName: string;
+	    applyErrorCount: number;
+	    syncErrorCount: number;
+	    statsReset: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgSubscriptionErrorStat(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.subName = source["subName"];
+	        this.applyErrorCount = source["applyErrorCount"];
+	        this.syncErrorCount = source["syncErrorCount"];
+	        this.statsReset = source["statsReset"];
+	    }
+	}
+	export class PgSubscriptionInfo {
+	    database: string;
+	    subName: string;
+	    enabled: boolean;
+	    pid: number;
+	    receivedLsn: string;
+	    latestEndLsn: string;
+	    lastMsgSendTime: string;
+	    lastMsgReceiptTime: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgSubscriptionInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.database = source["database"];
+	        this.subName = source["subName"];
+	        this.enabled = source["enabled"];
+	        this.pid = source["pid"];
+	        this.receivedLsn = source["receivedLsn"];
+	        this.latestEndLsn = source["latestEndLsn"];
+	        this.lastMsgSendTime = source["lastMsgSendTime"];
+	        this.lastMsgReceiptTime = source["lastMsgReceiptTime"];
+	    }
+	}
+	export class PgWalHealthInfo {
+	    walDirBytes: number;
+	    walFileCount: number;
+	    walKeepSize: string;
+	    maxSlotWalKeepSize: string;
+	    archiveMode: string;
+	    archivedCount: number;
+	    failedCount: number;
+	    lastArchivedWal: string;
+	    lastArchivedTime: string;
+	    lastFailedWal: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgWalHealthInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.walDirBytes = source["walDirBytes"];
+	        this.walFileCount = source["walFileCount"];
+	        this.walKeepSize = source["walKeepSize"];
+	        this.maxSlotWalKeepSize = source["maxSlotWalKeepSize"];
+	        this.archiveMode = source["archiveMode"];
+	        this.archivedCount = source["archivedCount"];
+	        this.failedCount = source["failedCount"];
+	        this.lastArchivedWal = source["lastArchivedWal"];
+	        this.lastArchivedTime = source["lastArchivedTime"];
+	        this.lastFailedWal = source["lastFailedWal"];
+	    }
+	}
+	export class PgWalReceiverInfo {
+	    status: string;
+	    senderHost: string;
+	    senderPort: number;
+	    slotName: string;
+	    receivedLsn: string;
+	    latestEndLsn: string;
+	    lastMsgReceiptTime: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgWalReceiverInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.senderHost = source["senderHost"];
+	        this.senderPort = source["senderPort"];
+	        this.slotName = source["slotName"];
+	        this.receivedLsn = source["receivedLsn"];
+	        this.latestEndLsn = source["latestEndLsn"];
+	        this.lastMsgReceiptTime = source["lastMsgReceiptTime"];
+	    }
+	}
+	export class PgSyncOverview {
+	    serverRole: string;
+	    isInRecovery: boolean;
+	    walLevel: string;
+	    synchronousCommit: string;
+	    synchronousStandbyNames: string;
+	    currentWalLsn: string;
+	    replayPaused: boolean;
+	    maxWalSenders: number;
+	    maxReplicationSlots: number;
+	    walReceiver?: PgWalReceiverInfo;
+	    walHealth: PgWalHealthInfo;
+	    senders: PgReplicationSender[];
+	    slots: PgReplicationSlot[];
+	    publications: PgPublicationInfo[];
+	    subscriptions: PgSubscriptionInfo[];
+	    subTableSyncs: PgSubTableSync[];
+	    publishedTables: PgPublishedTableHealth[];
+	    subErrors: PgSubscriptionErrorStat[];
+	    dbConflicts: PgDbConflictStat[];
+	    activeStreams: PgActiveStreamInfo[];
+	    databases: PgDatabaseSyncStatus[];
+	    checkedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgSyncOverview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.serverRole = source["serverRole"];
+	        this.isInRecovery = source["isInRecovery"];
+	        this.walLevel = source["walLevel"];
+	        this.synchronousCommit = source["synchronousCommit"];
+	        this.synchronousStandbyNames = source["synchronousStandbyNames"];
+	        this.currentWalLsn = source["currentWalLsn"];
+	        this.replayPaused = source["replayPaused"];
+	        this.maxWalSenders = source["maxWalSenders"];
+	        this.maxReplicationSlots = source["maxReplicationSlots"];
+	        this.walReceiver = this.convertValues(source["walReceiver"], PgWalReceiverInfo);
+	        this.walHealth = this.convertValues(source["walHealth"], PgWalHealthInfo);
+	        this.senders = this.convertValues(source["senders"], PgReplicationSender);
+	        this.slots = this.convertValues(source["slots"], PgReplicationSlot);
+	        this.publications = this.convertValues(source["publications"], PgPublicationInfo);
+	        this.subscriptions = this.convertValues(source["subscriptions"], PgSubscriptionInfo);
+	        this.subTableSyncs = this.convertValues(source["subTableSyncs"], PgSubTableSync);
+	        this.publishedTables = this.convertValues(source["publishedTables"], PgPublishedTableHealth);
+	        this.subErrors = this.convertValues(source["subErrors"], PgSubscriptionErrorStat);
+	        this.dbConflicts = this.convertValues(source["dbConflicts"], PgDbConflictStat);
+	        this.activeStreams = this.convertValues(source["activeStreams"], PgActiveStreamInfo);
+	        this.databases = this.convertValues(source["databases"], PgDatabaseSyncStatus);
+	        this.checkedAt = source["checkedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	
 	
 	
@@ -2571,6 +3563,7 @@ export namespace pgbackup {
 	    combineSourceDirs: string[];
 	    verifyBackupDir: string;
 	    verifyNoParseWals: boolean;
+	    pathLocation?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PhysicalBackupRequest(source);
@@ -2592,6 +3585,7 @@ export namespace pgbackup {
 	        this.combineSourceDirs = source["combineSourceDirs"];
 	        this.verifyBackupDir = source["verifyBackupDir"];
 	        this.verifyNoParseWals = source["verifyNoParseWals"];
+	        this.pathLocation = source["pathLocation"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2640,6 +3634,70 @@ export namespace pgbackup {
 	        this.lastFailedTime = source["lastFailedTime"];
 	    }
 	}
+	export class PreflightLockInfo {
+	    pid: number;
+	    usename: string;
+	    mode: string;
+	    relation: string;
+	    durationSec: number;
+	    state: string;
+	    query: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreflightLockInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.usename = source["usename"];
+	        this.mode = source["mode"];
+	        this.relation = source["relation"];
+	        this.durationSec = source["durationSec"];
+	        this.state = source["state"];
+	        this.query = source["query"];
+	    }
+	}
+	export class PreflightReport {
+	    hasBlockingLocks: boolean;
+	    blockingLockCount: number;
+	    longQueryCount: number;
+	    locks: PreflightLockInfo[];
+	    recommendation: string;
+	    checkedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreflightReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hasBlockingLocks = source["hasBlockingLocks"];
+	        this.blockingLockCount = source["blockingLockCount"];
+	        this.longQueryCount = source["longQueryCount"];
+	        this.locks = this.convertValues(source["locks"], PreflightLockInfo);
+	        this.recommendation = source["recommendation"];
+	        this.checkedAt = source["checkedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class RestoreRequest {
 	    sourcePath: string;
 	    sourceKind: string;
@@ -2651,6 +3709,7 @@ export namespace pgbackup {
 	    exitOnError: boolean;
 	    parallelJobs: number;
 	    noOwner: boolean;
+	    restoreRole: string;
 	    noPrivileges: boolean;
 	    noTablespaces: boolean;
 	    contentMode: string;
@@ -2667,6 +3726,9 @@ export namespace pgbackup {
 	    boostMem: string;
 	    runAnalyzeAfter: boolean;
 	    extraArgs: string;
+	    executionMode?: string;
+	    pathLocation?: string;
+	    safetySnapshotBeforeRestore?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreRequest(source);
@@ -2684,6 +3746,7 @@ export namespace pgbackup {
 	        this.exitOnError = source["exitOnError"];
 	        this.parallelJobs = source["parallelJobs"];
 	        this.noOwner = source["noOwner"];
+	        this.restoreRole = source["restoreRole"];
 	        this.noPrivileges = source["noPrivileges"];
 	        this.noTablespaces = source["noTablespaces"];
 	        this.contentMode = source["contentMode"];
@@ -2700,6 +3763,9 @@ export namespace pgbackup {
 	        this.boostMem = source["boostMem"];
 	        this.runAnalyzeAfter = source["runAnalyzeAfter"];
 	        this.extraArgs = source["extraArgs"];
+	        this.executionMode = source["executionMode"];
+	        this.pathLocation = source["pathLocation"];
+	        this.safetySnapshotBeforeRestore = source["safetySnapshotBeforeRestore"];
 	    }
 	}
 	export class ScriptExportRequest {
@@ -2710,6 +3776,11 @@ export namespace pgbackup {
 	    database: string;
 	    mode: string;
 	    format: string;
+	    compression: string;
+	    compressionLevel: number;
+	    parallelJobs: number;
+	    schemas: string[];
+	    tables: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ScriptExportRequest(source);
@@ -2724,9 +3795,42 @@ export namespace pgbackup {
 	        this.database = source["database"];
 	        this.mode = source["mode"];
 	        this.format = source["format"];
+	        this.compression = source["compression"];
+	        this.compressionLevel = source["compressionLevel"];
+	        this.parallelJobs = source["parallelJobs"];
+	        this.schemas = source["schemas"];
+	        this.tables = source["tables"];
 	    }
 	}
 	
+	export class TestRestoreResult {
+	    passed: boolean;
+	    tempDb: string;
+	    sourcePath: string;
+	    durationMs: number;
+	    tableCount: number;
+	    approxRows: number;
+	    warnings: string[];
+	    errorMessage?: string;
+	    checkedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TestRestoreResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.passed = source["passed"];
+	        this.tempDb = source["tempDb"];
+	        this.sourcePath = source["sourcePath"];
+	        this.durationMs = source["durationMs"];
+	        this.tableCount = source["tableCount"];
+	        this.approxRows = source["approxRows"];
+	        this.warnings = source["warnings"];
+	        this.errorMessage = source["errorMessage"];
+	        this.checkedAt = source["checkedAt"];
+	    }
+	}
 	export class TocEntry {
 	    id: number;
 	    section: string;
@@ -2751,6 +3855,51 @@ export namespace pgbackup {
 	        this.rawLine = source["rawLine"];
 	    }
 	}
+	export class TocDiffResult {
+	    pathA: string;
+	    pathB: string;
+	    totalA: number;
+	    totalB: number;
+	    unchangedCount: number;
+	    added: TocEntry[];
+	    removed: TocEntry[];
+	    summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TocDiffResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pathA = source["pathA"];
+	        this.pathB = source["pathB"];
+	        this.totalA = source["totalA"];
+	        this.totalB = source["totalB"];
+	        this.unchangedCount = source["unchangedCount"];
+	        this.added = this.convertValues(source["added"], TocEntry);
+	        this.removed = this.convertValues(source["removed"], TocEntry);
+	        this.summary = source["summary"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class ToolBinaryInfo {
 	    name: string;
 	    path: string;
@@ -2773,6 +3922,8 @@ export namespace pgbackup {
 	}
 	export class ToolchainCapabilities {
 	    supportsZstdLz4: boolean;
+	    supportsZstd: boolean;
+	    supportsLz4: boolean;
 	    supportsIncremental: boolean;
 	    supportsFilterFile: boolean;
 	    supportsNonTextDumpall: boolean;
@@ -2786,6 +3937,8 @@ export namespace pgbackup {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.supportsZstdLz4 = source["supportsZstdLz4"];
+	        this.supportsZstd = source["supportsZstd"];
+	        this.supportsLz4 = source["supportsLz4"];
 	        this.supportsIncremental = source["supportsIncremental"];
 	        this.supportsFilterFile = source["supportsFilterFile"];
 	        this.supportsNonTextDumpall = source["supportsNonTextDumpall"];

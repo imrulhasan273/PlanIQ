@@ -1,5 +1,72 @@
-import React, { useId } from 'react';
-import { Filter, Plus, X } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Filter, Plus, X } from 'lucide-react';
+
+export const DEFAULT_TABLE_ROW_LIMIT = 40;
+
+export interface TablePaginationControl {
+  limitInput: string;
+  onLimitChange: (next: string) => void;
+  effectiveLimit: number;
+  page: number;
+  totalPages: number;
+  onPageChange: (nextPage: number) => void;
+  startIndex: number;
+  displayedCount: number;
+}
+
+/**
+ * Slices an already-filtered array of rows by a user-editable row limit (default 40)
+ * and page index, ensuring filtering always runs on the full dataset first.
+ */
+export function useTablePagination<T>(
+  items: T[],
+  initialLimit = DEFAULT_TABLE_ROW_LIMIT,
+) {
+  const [limitInput, setLimitInput] = useState<string>(String(initialLimit));
+  const [page, setPage] = useState<number>(1);
+
+  const parsed = Number(limitInput.trim());
+  const effectiveLimit =
+    Number.isInteger(parsed) && parsed >= 1
+      ? Math.min(50000, parsed)
+      : initialLimit;
+
+  const totalPages = Math.max(1, Math.ceil(items.length / effectiveLimit));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+  }, [items.length, effectiveLimit]);
+
+  const startIndex = (safePage - 1) * effectiveLimit;
+  const paginatedItems = useMemo(
+    () => items.slice(startIndex, startIndex + effectiveLimit),
+    [items, startIndex, effectiveLimit],
+  );
+
+  const control: TablePaginationControl = {
+    limitInput,
+    onLimitChange: setLimitInput,
+    effectiveLimit,
+    page: safePage,
+    totalPages,
+    onPageChange: (next) => setPage(Math.max(1, Math.min(totalPages, next))),
+    startIndex,
+    displayedCount: paginatedItems.length,
+  };
+
+  return {
+    limitInput,
+    setLimitInput,
+    effectiveLimit,
+    page: safePage,
+    setPage,
+    totalPages,
+    startIndex,
+    paginatedItems,
+    control,
+  };
+}
 
 export type DynamicFilterOperator =
   | 'contains'
@@ -118,6 +185,7 @@ interface DynamicTableFilterProps {
   filteredCount: number;
   itemLabel: string;
   compact?: boolean;
+  pagination?: TablePaginationControl;
 }
 
 export const DynamicTableFilter: React.FC<DynamicTableFilterProps> = ({
@@ -128,6 +196,7 @@ export const DynamicTableFilter: React.FC<DynamicTableFilterProps> = ({
   filteredCount,
   itemLabel,
   compact = false,
+  pagination,
 }) => {
   const uid = useId();
   const effectiveColumns = columns.length > 0 ? columns : [{ id: '__any__', label: 'All Columns' }];
@@ -194,22 +263,101 @@ export const DynamicTableFilter: React.FC<DynamicTableFilterProps> = ({
             Dynamic Multi-Column Filters:
           </span>
           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            Showing <strong style={{ color: 'var(--accent-cyan)' }}>{filteredCount}</strong> of {totalCount} {itemLabel}
+            {pagination ? (
+              filteredCount === 0 ? (
+                <>
+                  Showing <strong style={{ color: 'var(--accent-cyan)' }}>0</strong> of {totalCount} {itemLabel}
+                </>
+              ) : (
+                <>
+                  Showing{' '}
+                  <strong style={{ color: 'var(--accent-cyan)' }}>
+                    {pagination.startIndex + 1}–{pagination.startIndex + pagination.displayedCount}
+                  </strong>{' '}
+                  of {filteredCount}
+                  {filteredCount !== totalCount ? ` matching (${totalCount} total)` : ''} {itemLabel}
+                </>
+              )
+            ) : (
+              <>
+                Showing <strong style={{ color: 'var(--accent-cyan)' }}>{filteredCount}</strong> of {totalCount} {itemLabel}
+              </>
+            )}
           </span>
         </div>
 
-        {hasAnyActiveOrMultiple && (
-          <button
-            type="button"
-            className="rbac-btn"
-            style={{ padding: '3px 8px', fontSize: 11 }}
-            onClick={clearAll}
-            title="Reset all column filters"
-          >
-            <X size={11} />
-            <span>Clear All</span>
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {pagination && (
+            <>
+              <label
+                htmlFor={`${uid}-limit`}
+                style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}
+              >
+                Limit:
+              </label>
+              <input
+                id={`${uid}-limit`}
+                type="number"
+                min={1}
+                max={50000}
+                list={`${uid}-limit-presets`}
+                value={pagination.limitInput}
+                onChange={(e) => pagination.onLimitChange(e.target.value)}
+                className="rbac-input rbac-mono"
+                style={{ width: 72, padding: '2px 6px', fontSize: 11 }}
+                title="Rows per page (reloads immediately on change)"
+              />
+              <datalist id={`${uid}-limit-presets`}>
+                <option value="40" />
+                <option value="100" />
+                <option value="250" />
+                <option value="500" />
+                <option value="1000" />
+              </datalist>
+
+              {pagination.totalPages > 1 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="rbac-btn"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    disabled={pagination.page <= 1}
+                    onClick={() => pagination.onPageChange(pagination.page - 1)}
+                    title="Previous page"
+                  >
+                    <ChevronLeft size={11} />
+                  </button>
+                  <span className="rbac-mono" style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    {pagination.page} / {pagination.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="rbac-btn"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    disabled={pagination.page >= pagination.totalPages}
+                    onClick={() => pagination.onPageChange(pagination.page + 1)}
+                    title="Next page"
+                  >
+                    <ChevronRight size={11} />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {hasAnyActiveOrMultiple && (
+            <button
+              type="button"
+              className="rbac-btn"
+              style={{ padding: '3px 8px', fontSize: 11 }}
+              onClick={clearAll}
+              title="Reset all column filters"
+            >
+              <X size={11} />
+              <span>Clear All</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="radar-filter-row" style={{ marginTop: 8 }}>

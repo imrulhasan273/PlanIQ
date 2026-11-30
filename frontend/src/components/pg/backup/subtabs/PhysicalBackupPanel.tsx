@@ -17,18 +17,21 @@ import {
   PitrStatus,
   ToolchainInfo,
 } from '../../../../types/pgbackup';
+import { formatLocalPitrTimestamp } from '../../../../utils/dateTime';
 import {
   GetPgPitrStatus,
   PickPgBackupOutputPath,
   PickPgRestoreSource,
 } from '../../../../../wailsjs/go/main/App';
 import { buildTimestampedChildPath } from '../utils/pathHelpers';
+import { PathLocationToggle, RemoteBrowserMode, RemotePathBrowserModal } from '../components/RemotePathBrowserModal';
 
 interface PhysicalBackupPanelProps {
   req: PhysicalBackupRequest;
   onChange: (next: PhysicalBackupRequest) => void;
   catalog: BackupCatalog | null;
   toolchain: ToolchainInfo | null;
+  sshTunneled?: boolean;
 }
 
 export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
@@ -36,13 +39,22 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
   onChange,
   catalog,
   toolchain,
+  sshTunneled = false,
 }) => {
+  const [remoteBrowserTarget, setRemoteBrowserTarget] = useState<{
+    mode: RemoteBrowserMode;
+    field: 'outputDir' | 'verifyBackupDir' | 'incrementalManifestPath' | 'combineSourceDirs';
+    title: string;
+  } | null>(null);
   const [pitrStatus, setPitrStatus] = useState<PitrStatus | null>(null);
   const [pitrLoading, setPitrLoading] = useState(false);
   const [pitrTargetType, setPitrTargetType] = useState<'time' | 'lsn' | 'immediate'>('time');
-  const [pitrTargetVal, setPitrTargetVal] = useState('2026-11-26 12:00:00 UTC');
-  const [pitrOs, setPitrOs] = useState<'linux' | 'windows'>(() =>
-    toolchain?.hostOs === 'windows' ? 'windows' : 'linux',
+  const [pitrTargetVal, setPitrTargetVal] = useState(() => formatLocalPitrTimestamp());
+  const [pitrArchiveDir, setPitrArchiveDir] = useState<string>(() =>
+    toolchain?.hostOs === 'windows' ? 'D:\\pg_wal_archive' : '/var/lib/postgresql/wal_archive',
+  );
+  const [pitrOs, setPitrOs] = useState<'linux' | 'darwin' | 'windows'>(() =>
+    toolchain?.hostOs === 'windows' ? 'windows' : toolchain?.hostOs === 'darwin' ? 'darwin' : 'linux',
   );
   const [copiedPitr, setCopiedPitr] = useState(false);
 
@@ -54,6 +66,14 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
   const patch = (p: Partial<PhysicalBackupRequest>) => onChange({ ...req, ...p });
 
   const browseDir = async (target: 'outputDir' | 'verifyBackupDir') => {
+    if (sshTunneled && req.pathLocation === 'remote_vps') {
+      setRemoteBrowserTarget({
+        mode: target === 'outputDir' ? 'save_dir' : 'open_dir',
+        field: target,
+        title: target === 'outputDir' ? 'Select Remote VPS Physical Backup Directory' : 'Select Remote VPS Directory to Verify',
+      });
+      return;
+    }
     try {
       const chosen = await PickPgBackupOutputPath('basebackup', '');
       if (!chosen) return;
@@ -62,23 +82,39 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
       } else {
         patch({ verifyBackupDir: chosen });
       }
-    } catch {}
+    } catch { }
   };
 
   const browseManifest = async () => {
+    if (sshTunneled && req.pathLocation === 'remote_vps') {
+      setRemoteBrowserTarget({
+        mode: 'open_file',
+        field: 'incrementalManifestPath',
+        title: 'Select Remote VPS backup_manifest File',
+      });
+      return;
+    }
     try {
       const chosen = await PickPgRestoreSource(false);
       if (chosen) patch({ incrementalManifestPath: chosen });
-    } catch {}
+    } catch { }
   };
 
   const addCombineDir = async () => {
+    if (sshTunneled && req.pathLocation === 'remote_vps') {
+      setRemoteBrowserTarget({
+        mode: 'open_dir',
+        field: 'combineSourceDirs',
+        title: 'Add Remote VPS Backup Directory to Chain',
+      });
+      return;
+    }
     try {
       const chosen = await PickPgRestoreSource(true);
       if (chosen && !req.combineSourceDirs.includes(chosen)) {
         patch({ combineSourceDirs: [...req.combineSourceDirs, chosen] });
       }
-    } catch {}
+    } catch { }
   };
 
   const populateClusterTablespaces = () => {
@@ -95,16 +131,17 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
     try {
       const st = await GetPgPitrStatus();
       setPitrStatus(st);
-    } catch {} finally {
+    } catch { } finally {
       setPitrLoading(false);
     }
   };
 
   const pitrSnippet = (() => {
+    const archDir = pitrArchiveDir.trim() || (pitrOs === 'windows' ? 'D:\\pg_wal_archive' : '/var/lib/postgresql/wal_archive');
     const restoreCmd =
       pitrOs === 'windows'
-        ? `copy "D:\\pg_wal_archive\\%f" "%p"`
-        : `cp /var/lib/postgresql/wal_archive/%f %p`;
+        ? `copy "${archDir.replace(/\\$/, '')}\\%f" "%p"`
+        : `cp ${archDir.replace(/\/$/, '')}/%f %p`;
     const targetLine =
       pitrTargetType === 'time'
         ? `recovery_target_time = '${pitrTargetVal}'`
@@ -114,7 +151,7 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
     const touchSignal =
       pitrOs === 'windows'
         ? `# In target $PGDATA:\nNew-Item -ItemType File -Path "recovery.signal" -Force`
-        : `# In target $PGDATA:\ntouch recovery.signal`;
+        : `# In target $PGDATA (${pitrOs === 'darwin' ? 'macOS' : 'Linux'}):\ntouch recovery.signal`;
     return `${touchSignal}\n\n# Append to postgresql.auto.conf:\nrestore_command = '${restoreCmd}'\n${targetLine}\nrecovery_target_action = 'promote'`;
   })();
 
@@ -133,33 +170,33 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
     icon: React.ReactNode;
     badge?: string;
   }> = [
-    {
-      key: 'basebackup',
-      title: 'Full Base Backup',
-      desc: 'pg_basebackup physical cluster snapshot + WAL',
-      icon: <HardDrive size={13} />,
-    },
-    {
-      key: 'incremental',
-      title: 'Incremental Backup',
-      desc: 'Block-level delta from prior backup_manifest',
-      icon: <GitBranch size={13} />,
-      badge: 'PG 17+',
-    },
-    {
-      key: 'combine',
-      title: 'Combine Incrementals',
-      desc: 'pg_combinebackup merges full + incrementals',
-      icon: <Layers size={13} />,
-      badge: 'PG 17+',
-    },
-    {
-      key: 'verify',
-      title: 'Verify Backup',
-      desc: 'pg_verifybackup checksum & manifest validation',
-      icon: <ShieldCheck size={13} />,
-    },
-  ];
+      {
+        key: 'basebackup',
+        title: 'Full Base Backup',
+        desc: 'pg_basebackup physical cluster snapshot + WAL',
+        icon: <HardDrive size={13} />,
+      },
+      {
+        key: 'incremental',
+        title: 'Incremental Backup',
+        desc: 'Block-level delta from prior backup_manifest',
+        icon: <GitBranch size={13} />,
+        badge: 'PG 17+',
+      },
+      {
+        key: 'combine',
+        title: 'Combine Incrementals',
+        desc: 'pg_combinebackup merges full + incrementals',
+        icon: <Layers size={13} />,
+        badge: 'PG 17+',
+      },
+      {
+        key: 'verify',
+        title: 'Verify Backup',
+        desc: 'pg_verifybackup checksum & manifest validation',
+        icon: <ShieldCheck size={13} />,
+      },
+    ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, overflow: 'hidden', gap: 12 }}>
@@ -194,7 +231,14 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
               <span className="rbac-section-title">Destination &amp; WAL Streaming</span>
 
               <div className="pgb-field">
-                <label className="pgb-field-label">Target Empty Output Directory (-D)</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <label className="pgb-field-label">Target Empty Output Directory (-D)</label>
+                  <PathLocationToggle
+                    sshTunneled={sshTunneled}
+                    value={req.pathLocation}
+                    onChange={(loc) => patch({ pathLocation: loc })}
+                  />
+                </div>
                 <div className="pgb-input-row">
                   <input
                     className="rbac-input rbac-mono"
@@ -403,7 +447,14 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
             </div>
 
             <div className="pgb-field">
-              <label className="pgb-field-label">Synthesized Full Output Directory (-o)</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <label className="pgb-field-label">Synthesized Full Output Directory (-o)</label>
+                <PathLocationToggle
+                  sshTunneled={sshTunneled}
+                  value={req.pathLocation}
+                  onChange={(loc) => patch({ pathLocation: loc })}
+                />
+              </div>
               <div className="pgb-input-row">
                 <input
                   className="rbac-input rbac-mono"
@@ -466,7 +517,14 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
           <div className="rbac-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <span className="rbac-section-title">Verify Physical Backup Integrity (pg_verifybackup)</span>
             <div className="pgb-field">
-              <label className="pgb-field-label">Physical Backup Directory (containing backup_manifest)</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <label className="pgb-field-label">Physical Backup Directory (containing backup_manifest)</label>
+                <PathLocationToggle
+                  sshTunneled={sshTunneled}
+                  value={req.pathLocation}
+                  onChange={(loc) => patch({ pathLocation: loc })}
+                />
+              </div>
               <div className="pgb-input-row">
                 <input
                   className="rbac-input rbac-mono"
@@ -546,11 +604,21 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
               <select
                 className="rbac-select"
                 value={pitrOs}
-                onChange={(e) => setPitrOs(e.target.value as 'linux' | 'windows')}
+                onChange={(e) => setPitrOs(e.target.value as 'linux' | 'darwin' | 'windows')}
               >
                 <option value="linux">Ubuntu / AlmaLinux / RHEL</option>
+                <option value="darwin">macOS</option>
                 <option value="windows">Windows Server</option>
               </select>
+            </div>
+            <div className="pgb-field">
+              <label className="pgb-field-label">WAL Archive Directory</label>
+              <input
+                className="rbac-input rbac-mono"
+                value={pitrArchiveDir}
+                onChange={(e) => setPitrArchiveDir(e.target.value)}
+                placeholder="/var/lib/postgresql/wal_archive"
+              />
             </div>
           </div>
 
@@ -568,6 +636,27 @@ export const PhysicalBackupPanel: React.FC<PhysicalBackupPanelProps> = ({
           </div>
         </div>
       </div>
+
+      <RemotePathBrowserModal
+        isOpen={remoteBrowserTarget !== null}
+        mode={remoteBrowserTarget?.mode || 'open_dir'}
+        initialPath={req.outputDir || req.verifyBackupDir || '/tmp'}
+        title={remoteBrowserTarget?.title || 'Select Remote VPS Path'}
+        onSelect={(remotePath) => {
+          if (!remoteBrowserTarget) return;
+          const { field } = remoteBrowserTarget;
+          if (field === 'outputDir') {
+            patch({ outputDir: buildTimestampedChildPath(remotePath, `pg_${req.operation}`), pathLocation: 'remote_vps' });
+          } else if (field === 'verifyBackupDir') {
+            patch({ verifyBackupDir: remotePath, pathLocation: 'remote_vps' });
+          } else if (field === 'incrementalManifestPath') {
+            patch({ incrementalManifestPath: remotePath, pathLocation: 'remote_vps' });
+          } else if (field === 'combineSourceDirs' && !req.combineSourceDirs.includes(remotePath)) {
+            patch({ combineSourceDirs: [...req.combineSourceDirs, remotePath], pathLocation: 'remote_vps' });
+          }
+        }}
+        onClose={() => setRemoteBrowserTarget(null)}
+      />
     </div>
   );
 };

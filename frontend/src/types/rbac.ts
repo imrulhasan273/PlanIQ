@@ -263,6 +263,12 @@ export type DDLOperation =
       memberRole: string;
     }
   | {
+      type: 'ALTER_OWNER';
+      objectType: 'DATABASE' | 'SCHEMA' | 'TABLE' | 'VIEW' | 'MATERIALIZED VIEW' | 'SEQUENCE' | 'FUNCTION' | 'PROCEDURE';
+      objectName: string;
+      newOwner: string;
+    }
+  | {
       type: 'RAW_SQL';
       sql: string;
       label?: string;

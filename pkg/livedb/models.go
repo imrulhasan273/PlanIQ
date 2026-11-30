@@ -2,19 +2,21 @@ package livedb
 
 // ConnectionConfig defines parameters for connecting to SQL Server or PostgreSQL
 type ConnectionConfig struct {
-	Engine                 string `json:"engine,omitempty"` // "sqlserver" or "postgresql"
-	Server                 string `json:"server"`
-	Port                   int    `json:"port"`
-	Database               string `json:"database"`
-	AuthType               string `json:"authType"` // "sql" or "windows"
-	Username               string `json:"username"`
-	Password               string `json:"password"`
-	Encrypt                bool   `json:"encrypt"`
-	TrustServerCertificate bool   `json:"trustServerCertificate"`
-	ApplicationIntent      string `json:"applicationIntent"` // "ReadOnly"
-	TimeoutSeconds         int    `json:"timeoutSeconds"`
-	AllowRbacWrite         bool   `json:"allowRbacWrite,omitempty"`
-	AllowBackupRestore     bool   `json:"allowBackupRestore,omitempty"`
+	Engine                 string           `json:"engine,omitempty"` // "sqlserver" or "postgresql"
+	Server                 string           `json:"server"`
+	Port                   int              `json:"port"`
+	Database               string           `json:"database"`
+	AuthType               string           `json:"authType"` // "sql" or "windows"
+	Username               string           `json:"username"`
+	Password               string           `json:"password"`
+	Encrypt                bool             `json:"encrypt"`
+	TrustServerCertificate bool             `json:"trustServerCertificate"`
+	ApplicationIntent      string           `json:"applicationIntent"` // "ReadOnly"
+	TimeoutSeconds         int              `json:"timeoutSeconds"`
+	AllowRbacWrite         bool             `json:"allowRbacWrite,omitempty"`
+	AllowBackupRestore     bool             `json:"allowBackupRestore,omitempty"`
+	Environment            string           `json:"environment,omitempty"` // "" | "prod" | "staging" | "dev"
+	SSHTunnel              *SSHTunnelConfig `json:"sshTunnel,omitempty"`
 }
 
 // ConnectionStatus reports the health and version of the live connection
@@ -28,9 +30,13 @@ type ConnectionStatus struct {
 	IsReadOnly         bool   `json:"isReadOnly"`
 	AllowRbacWrite     bool   `json:"allowRbacWrite,omitempty"`
 	AllowBackupRestore bool   `json:"allowBackupRestore,omitempty"`
+	Environment        string `json:"environment,omitempty"`
+	SshTunneled        bool   `json:"sshTunneled,omitempty"`
+	SshTarget          string `json:"sshTarget,omitempty"`
+	AllowSshConsole    bool   `json:"allowSshConsole,omitempty"`
 	IsDemo             bool   `json:"isDemo"`
-	ErrorMessage   string `json:"errorMessage,omitempty"`
-	ServerType     string `json:"serverType,omitempty"`
+	ErrorMessage       string `json:"errorMessage,omitempty"`
+	ServerType         string `json:"serverType,omitempty"`
 }
 
 // ActiveSession represents a running or suspended process from sys.dm_exec_requests

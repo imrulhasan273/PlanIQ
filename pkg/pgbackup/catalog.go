@@ -63,7 +63,7 @@ func buildReadOnlyPGConnStr(cfg livedb.ConnectionConfig, overrideDB string) stri
 
 // FetchBackupCatalog inspects PostgreSQL databases, tablespaces, schemas, tables, and extensions.
 func FetchBackupCatalog(ctx context.Context, cfg livedb.ConnectionConfig, targetDB string) (*BackupCatalog, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	dbName := strings.TrimSpace(targetDB)
@@ -114,16 +114,16 @@ func FetchBackupCatalog(ctx context.Context, cfg livedb.ConnectionConfig, target
 		ORDER BY d.datname;
 	`)
 	if err == nil {
-		defer dbRows.Close()
 		for dbRows.Next() {
 			var item PgDatabaseMeta
 			if scanErr := dbRows.Scan(&item.Name, &item.Owner, &item.Encoding, &item.Tablespace, &item.SizeBytes); scanErr == nil {
 				catalog.Databases = append(catalog.Databases, item)
 			}
 		}
+		dbRows.Close()
 	}
 
-	// Tablespaces (size query can fail on non-privileged accounts, so fall back gracefully)
+	// Tablespaces (collect first, then query sizes cleanly without nested open cursors)
 	tsRows, err := db.QueryContext(qCtx, `
 		SELECT
 			t.spcname,
@@ -133,16 +133,20 @@ func FetchBackupCatalog(ctx context.Context, cfg livedb.ConnectionConfig, target
 		ORDER BY t.spcname;
 	`)
 	if err == nil {
-		defer tsRows.Close()
+		var tmpTs []PgTablespaceMeta
 		for tsRows.Next() {
 			var ts PgTablespaceMeta
 			if scanErr := tsRows.Scan(&ts.Name, &ts.Owner, &ts.Location); scanErr == nil {
-				var sz int64
-				if szErr := db.QueryRowContext(qCtx, `SELECT pg_tablespace_size($1);`, ts.Name).Scan(&sz); szErr == nil {
-					ts.SizeBytes = sz
-				}
-				catalog.Tablespaces = append(catalog.Tablespaces, ts)
+				tmpTs = append(tmpTs, ts)
 			}
+		}
+		tsRows.Close()
+		for i := range tmpTs {
+			var sz int64
+			if szErr := db.QueryRowContext(qCtx, `SELECT pg_tablespace_size($1);`, tmpTs[i].Name).Scan(&sz); szErr == nil {
+				tmpTs[i].SizeBytes = sz
+			}
+			catalog.Tablespaces = append(catalog.Tablespaces, tmpTs[i])
 		}
 	}
 
@@ -150,17 +154,34 @@ func FetchBackupCatalog(ctx context.Context, cfg livedb.ConnectionConfig, target
 	schRows, err := db.QueryContext(qCtx, `
 		SELECT nspname
 		FROM pg_namespace
-		WHERE nspname NOT LIKE 'pg\_%' ESCAPE '\'
+		WHERE nspname NOT LIKE 'pg!_%' ESCAPE '!'
 		  AND nspname <> 'information_schema'
 		ORDER BY nspname;
 	`)
 	if err == nil {
-		defer schRows.Close()
 		for schRows.Next() {
 			var s string
 			if scanErr := schRows.Scan(&s); scanErr == nil {
 				catalog.Schemas = append(catalog.Schemas, s)
 			}
+		}
+		schRows.Close()
+	}
+	if len(catalog.Schemas) == 0 {
+		if infoRows, iErr := db.QueryContext(qCtx, `
+			SELECT schema_name
+			FROM information_schema.schemata
+			WHERE schema_name NOT LIKE 'pg!_%' ESCAPE '!'
+			  AND schema_name <> 'information_schema'
+			ORDER BY schema_name;
+		`); iErr == nil {
+			for infoRows.Next() {
+				var s string
+				if scanErr := infoRows.Scan(&s); scanErr == nil {
+					catalog.Schemas = append(catalog.Schemas, s)
+				}
+			}
+			infoRows.Close()
 		}
 	}
 
@@ -179,23 +200,32 @@ func FetchBackupCatalog(ctx context.Context, cfg livedb.ConnectionConfig, target
 			END AS obj_type,
 			COALESCE(ts.spcname, COALESCE(dts.spcname, 'pg_default')) AS tblspace,
 			COALESCE(pg_get_userbyid(c.relowner), ''),
-			COALESCE(pg_total_relation_size(c.oid), 0)
+			CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.relpages > 0 THEN c.relpages::bigint * 8192 ELSE 0 END
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace AND c.reltablespace <> 0
 		LEFT JOIN pg_database d ON d.datname = current_database()
 		LEFT JOIN pg_tablespace dts ON dts.oid = d.dattablespace
 		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
-		  AND n.nspname NOT LIKE 'pg\_%' ESCAPE '\'
+		  AND n.nspname NOT LIKE 'pg!_%' ESCAPE '!'
 		  AND n.nspname <> 'information_schema'
 		ORDER BY n.nspname, c.relname;
 	`)
 	if err == nil {
-		defer tblRows.Close()
 		for tblRows.Next() {
 			var t PgTableMeta
 			if scanErr := tblRows.Scan(&t.Schema, &t.Name, &t.ObjectType, &t.Tablespace, &t.Owner, &t.SizeBytes); scanErr == nil {
 				catalog.Tables = append(catalog.Tables, t)
+			}
+		}
+		tblRows.Close()
+	}
+	if len(catalog.Schemas) == 0 && len(catalog.Tables) > 0 {
+		seen := make(map[string]bool)
+		for _, t := range catalog.Tables {
+			if t.Schema != "" && !seen[t.Schema] {
+				seen[t.Schema] = true
+				catalog.Schemas = append(catalog.Schemas, t.Schema)
 			}
 		}
 	}
