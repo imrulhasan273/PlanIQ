@@ -295,6 +295,15 @@ export const LiveRadarTab: React.FC<LiveRadarTabProps> = ({
   const [inspectSession, setInspectSession] = useState<any | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!inspectSession) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInspectSession(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inspectSession]);
+
   // Persistent SQLite Page Polling Configuration (for 12 Live Radar subtabs)
   const [pagePollingConfig, setPagePollingConfig] = useState<Record<string, boolean>>({
     advisors: true,
@@ -6354,172 +6363,233 @@ export const LiveRadarTab: React.FC<LiveRadarTabProps> = ({
       {/* ========================================================
           SESSION 360° INSPECTION MODAL (FULL METRICS + KILL SCRIPT)
           ======================================================== */}
-      {inspectSession && (
-        <div className="radar-modal-overlay" onClick={() => setInspectSession(null)}>
-          <div className="radar-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Activity size={18} color="#38bdf8" />
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#f1f5f9' }}>
-                  Live Session Diagnostic Inspector: {isPg ? 'PID #' : 'SPID #'}{inspectSession.spid}
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="radar-filter-remove-btn"
-                onClick={() => setInspectSession(null)}
-                style={{ width: '24px', height: '24px' }}
-              >
-                <X size={14} />
-              </button>
-            </div>
+      {inspectSession && (() => {
+        const modalQueryText = inspectSession.queryText || inspectSession.lastQueryText || '';
+        const statusUpper = (inspectSession.status || '').toUpperCase() || 'UNKNOWN';
+        const commandText = (inspectSession.command || '').trim();
+        const isIdleModal = inspectSession.idleDurationSec !== undefined;
+        const formatModalIdle = (sec: number) => {
+          if (sec < 60) return `${sec}s`;
+          if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+          const hrs = Math.floor(sec / 3600);
+          const mins = Math.floor((sec % 3600) / 60);
+          return `${hrs}h ${mins}m`;
+        };
 
-            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {/* Metrics Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
-                <div style={{ background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>Status / Command</div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#f1f5f9' }}>
-                    {(inspectSession.status || '').toUpperCase()} ({inspectSession.command || ''})
+        return (
+          <div className="radar-modal-overlay" onClick={() => setInspectSession(null)}>
+            <div className="radar-modal-card" onClick={(e) => e.stopPropagation()}>
+              <div className="radar-modal-header">
+                <div className="radar-modal-title-group">
+                  <div className="radar-modal-icon-badge">
+                    <Activity size={17} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="radar-modal-title">
+                      Live Session Diagnostic Inspector: {isPg ? 'PID #' : 'SPID #'}{inspectSession.spid}
+                    </h3>
+                    <div className="radar-modal-subtitle">
+                      {isIdleModal ? 'Dormant / Idle Session Snapshot' : 'Real-Time Session Execution Telemetry'}
+                    </div>
                   </div>
                 </div>
-                <div style={{ background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>Elapsed Duration</div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#38bdf8' }}>
-                    {((inspectSession.totalElapsedTimeMs ?? 0) / 1000).toFixed(2)} seconds
-                  </div>
-                </div>
-                <div style={{ background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>CPU Time</div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#fbbf24' }}>
-                    {((inspectSession.cpuTimeMs ?? 0) / 1000).toFixed(2)} seconds
-                  </div>
-                </div>
-                <div style={{ background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>Logical Reads / Writes</div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#cbd5e1' }}>
-                    {(inspectSession.logicalReads ?? 0).toLocaleString()} / {(inspectSession.writes ?? 0).toLocaleString()}
-                  </div>
-                </div>
-                <div style={{ background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>Memory Grant</div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#818cf8' }}>
-                    {(inspectSession.grantedMemoryMb ?? 0).toFixed(1)} MB
-                  </div>
-                </div>
-                <div style={{ background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>{isPg ? 'Blocking PID' : 'Blocking SPID'}</div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: (inspectSession.blockingSpid ?? 0) > 0 ? '#f43f5e' : '#34d399' }}>
-                    {(inspectSession.blockingSpid ?? 0) > 0 ? `Blocked by #${inspectSession.blockingSpid}` : 'None (Not Blocked)'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Wait Info */}
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '12px', borderRadius: '6px' }}>
-                <div style={{ fontSize: '11px', fontWeight: 700, color: '#fbbf24', marginBottom: '4px' }}>
-                  Wait State Details:
-                </div>
-                <div style={{ fontSize: '12px', color: '#cbd5e1' }}>
-                  Current Wait: <strong>{inspectSession.waitType || 'None (Active on CPU)'}</strong> • Wait Duration: <strong>{((inspectSession.waitTimeMs ?? 0) / 1000).toFixed(2)}s</strong> • Last Wait: {inspectSession.lastWaitType || 'None'}
-                </div>
-              </div>
-
-              {/* Query Text */}
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#f1f5f9' }}>{isPg ? 'Active PostgreSQL Query Text:' : 'Active T-SQL Query Text:'}</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => handleCopy(inspectSession.queryText, 'modal-qtext')}
-                    style={{ fontSize: '11px' }}
-                  >
-                    {copiedKey === 'modal-qtext' ? <Check size={11} /> : <Copy size={11} />}
-                    <span>Copy Query</span>
-                  </button>
-                </div>
-                <pre
-                  style={{
-                    background: 'rgba(0, 0, 0, 0.4)',
-                    padding: '12px',
-                    borderRadius: '8px',
-                    fontSize: '11.5px',
-                    color: '#94a3b8',
-                    fontFamily: 'Consolas, monospace',
-                    margin: 0,
-                    maxHeight: '180px',
-                    overflowY: 'auto',
-                    whiteSpace: 'pre-wrap'
-                  }}
-                >
-                  {inspectSession.queryText || 'Query text not available'}
-                </pre>
-              </div>
-
-              {/* Plan Handle & Handles */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ color: '#64748b', minWidth: '80px' }}>Plan Handle:</span>
-                  <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{inspectSession.planHandle || 'N/A'}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ color: '#64748b', minWidth: '80px' }}>SQL Handle:</span>
-                  <span style={{ fontFamily: 'monospace', color: '#94a3b8' }}>{inspectSession.sqlHandle || 'N/A'}</span>
-                </div>
-              </div>
-
-              {/* Modal Actions */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => handleCopy(isPg ? `SELECT pg_terminate_backend(${inspectSession.spid});` : `KILL ${inspectSession.spid};`, 'kill-modal')}
-                  style={{ borderColor: 'rgba(239, 68, 68, 0.4)', color: '#f87171' }}
+                  className="radar-modal-close-btn"
+                  onClick={() => setInspectSession(null)}
+                  title="Close (Esc)"
                 >
-                  {copiedKey === 'kill-modal' ? <Check size={11} /> : <Terminal size={11} />}
-                  <span>{isPg ? `Copy pg_terminate_backend(${inspectSession.spid});` : `Copy KILL ${inspectSession.spid};`}</span>
+                  <X size={15} />
                 </button>
+              </div>
 
-                <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="radar-modal-body">
+                {/* Session Context Pills */}
+                <div className="radar-modal-meta-strip">
+                  {inspectSession.databaseName && (
+                    <span className="radar-modal-meta-pill">
+                      Database: <strong>{inspectSession.databaseName}</strong>
+                    </span>
+                  )}
+                  {(inspectSession.loginName || inspectSession.hostName) && (
+                    <span className="radar-modal-meta-pill">
+                      Login / Host: <strong>{inspectSession.loginName || '—'}{inspectSession.hostName ? ` @ ${inspectSession.hostName}` : ''}</strong>
+                    </span>
+                  )}
+                  {inspectSession.programName && (
+                    <span className="radar-modal-meta-pill">
+                      Program: <strong>{inspectSession.programName}</strong>
+                    </span>
+                  )}
+                </div>
+
+                {/* Metrics Grid */}
+                <div className="radar-modal-metrics-grid">
+                  <div className="radar-modal-metric">
+                    <div className="radar-modal-metric-label">Status / Command</div>
+                    <div className="radar-modal-metric-val">
+                      {commandText ? `${statusUpper} · ${commandText}` : statusUpper}
+                    </div>
+                  </div>
+                  {isIdleModal ? (
+                    <>
+                      <div className="radar-modal-metric">
+                        <div className="radar-modal-metric-label">Idle Duration</div>
+                        <div className="radar-modal-metric-val cyan">
+                          {formatModalIdle(inspectSession.idleDurationSec ?? 0)}
+                        </div>
+                      </div>
+                      <div className="radar-modal-metric">
+                        <div className="radar-modal-metric-label">Open Xacts</div>
+                        <div className={`radar-modal-metric-val ${(inspectSession.openTranCount ?? 0) > 0 ? 'rose' : 'emerald'}`}>
+                          {inspectSession.openTranCount ?? 0}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="radar-modal-metric">
+                        <div className="radar-modal-metric-label">Elapsed Duration</div>
+                        <div className="radar-modal-metric-val cyan">
+                          {((inspectSession.totalElapsedTimeMs ?? 0) / 1000).toFixed(2)} seconds
+                        </div>
+                      </div>
+                      <div className="radar-modal-metric">
+                        <div className="radar-modal-metric-label">CPU Time</div>
+                        <div className="radar-modal-metric-val amber">
+                          {((inspectSession.cpuTimeMs ?? 0) / 1000).toFixed(2)} seconds
+                        </div>
+                      </div>
+                      <div className="radar-modal-metric">
+                        <div className="radar-modal-metric-label">Logical Reads / Writes</div>
+                        <div className="radar-modal-metric-val">
+                          {(inspectSession.logicalReads ?? 0).toLocaleString()} / {(inspectSession.writes ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="radar-modal-metric">
+                        <div className="radar-modal-metric-label">Memory Grant</div>
+                        <div className="radar-modal-metric-val indigo">
+                          {(inspectSession.grantedMemoryMb ?? 0).toFixed(1)} MB
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  <div className="radar-modal-metric">
+                    <div className="radar-modal-metric-label">{isPg ? 'Blocking PID' : 'Blocking SPID'}</div>
+                    <div className={`radar-modal-metric-val ${(inspectSession.blockingSpid ?? 0) > 0 ? 'rose' : 'emerald'}`}>
+                      {(inspectSession.blockingSpid ?? 0) > 0 ? `Blocked by #${inspectSession.blockingSpid}` : 'None (Not Blocked)'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Wait Info */}
+                <div className="radar-modal-wait-box">
+                  <div className="radar-modal-wait-title">Wait State Details</div>
+                  <div className="radar-modal-wait-body">
+                    Current Wait: <strong>{inspectSession.waitType || 'None (Active on CPU)'}</strong> • Wait Duration:{' '}
+                    <strong>{((inspectSession.waitTimeMs ?? 0) / 1000).toFixed(2)}s</strong> • Last Wait:{' '}
+                    {inspectSession.lastWaitType || 'None'}
+                  </div>
+                </div>
+
+                {/* Query Text */}
+                <div>
+                  <div className="radar-modal-section-head">
+                    <span className="radar-modal-section-title">
+                      {inspectSession.queryText
+                        ? isPg
+                          ? 'Active PostgreSQL Query Text'
+                          : 'Active T-SQL Query Text'
+                        : isPg
+                          ? 'Last Executed PostgreSQL Query'
+                          : 'Last Executed T-SQL Statement'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleCopy(modalQueryText, 'modal-qtext')}
+                      disabled={!modalQueryText}
+                      style={{ fontSize: '11px' }}
+                    >
+                      {copiedKey === 'modal-qtext' ? <Check size={11} /> : <Copy size={11} />}
+                      <span>{copiedKey === 'modal-qtext' ? 'Copied' : 'Copy Query'}</span>
+                    </button>
+                  </div>
+                  <pre className="radar-modal-code-box">
+                    {modalQueryText || 'Query text not available'}
+                  </pre>
+                </div>
+
+                {/* Plan Handle & Handles */}
+                <div className="radar-modal-handles">
+                  <div className="radar-modal-handle-row">
+                    <span className="radar-modal-handle-label">Plan Handle:</span>
+                    <span className="radar-modal-handle-val">{inspectSession.planHandle || 'N/A'}</span>
+                  </div>
+                  <div className="radar-modal-handle-row">
+                    <span className="radar-modal-handle-label">SQL Handle:</span>
+                    <span className="radar-modal-handle-val muted">{inspectSession.sqlHandle || 'N/A'}</span>
+                  </div>
+                </div>
+
+                {/* Modal Actions */}
+                <div className="radar-modal-footer">
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setInspectSession(null)}
+                    className="btn btn-secondary btn-sm radar-modal-btn-danger"
+                    onClick={() =>
+                      handleCopy(
+                        isPg ? `SELECT pg_terminate_backend(${inspectSession.spid});` : `KILL ${inspectSession.spid};`,
+                        'kill-modal',
+                      )
+                    }
                   >
-                    Close
+                    {copiedKey === 'kill-modal' ? <Check size={11} /> : <Terminal size={11} />}
+                    <span>
+                      {isPg ? `Copy pg_terminate_backend(${inspectSession.spid});` : `Copy KILL ${inspectSession.spid};`}
+                    </span>
                   </button>
 
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      const s = inspectSession;
-                      handleInspectPlan(s, true);
-                    }}
-                  >
-                    <Download size={12} color="#34d399" />
-                    <span>{isPg ? 'Export .json Plan' : 'Export .sqlplan'}</span>
-                  </button>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setInspectSession(null)}
+                    >
+                      Close
+                    </button>
 
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      const s = inspectSession;
-                      setInspectSession(null);
-                      handleInspectPlan(s, false);
-                    }}
-                  >
-                    <Eye size={12} />
-                    <span>Inspect Plan in PlanIQ Visualizer</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        const s = inspectSession;
+                        handleInspectPlan(s, true);
+                      }}
+                    >
+                      <Download size={12} color="#10b981" />
+                      <span>{isPg ? 'Export .json Plan' : 'Export .sqlplan'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        const s = inspectSession;
+                        setInspectSession(null);
+                        handleInspectPlan(s, false);
+                      }}
+                    >
+                      <Eye size={12} />
+                      <span>Inspect Plan in PlanIQ Visualizer</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
