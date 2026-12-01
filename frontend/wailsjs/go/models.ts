@@ -954,6 +954,15 @@ export namespace livedb {
 	    ufwStatus: string;
 	    pgHbaPath: string;
 	    pgHbaRules: string[];
+	    activeSessions: string;
+	    recentLogins: string;
+	    authLogEvents: string;
+	    listeningPorts: string;
+	    pgServiceStatus: string;
+	    fail2banStatus: string;
+	    diskUsage: string;
+	    inodeUsage: string;
+	    pgConfSummary: string;
 	    notes: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -973,6 +982,15 @@ export namespace livedb {
 	        this.ufwStatus = source["ufwStatus"];
 	        this.pgHbaPath = source["pgHbaPath"];
 	        this.pgHbaRules = source["pgHbaRules"];
+	        this.activeSessions = source["activeSessions"];
+	        this.recentLogins = source["recentLogins"];
+	        this.authLogEvents = source["authLogEvents"];
+	        this.listeningPorts = source["listeningPorts"];
+	        this.pgServiceStatus = source["pgServiceStatus"];
+	        this.fail2banStatus = source["fail2banStatus"];
+	        this.diskUsage = source["diskUsage"];
+	        this.inodeUsage = source["inodeUsage"];
+	        this.pgConfSummary = source["pgConfSummary"];
 	        this.notes = source["notes"];
 	    }
 	

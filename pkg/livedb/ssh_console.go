@@ -542,6 +542,15 @@ type LinuxUsersOverview struct {
 	UfwStatus       string           `json:"ufwStatus"`
 	PgHbaPath       string           `json:"pgHbaPath"`
 	PgHbaRules      []string         `json:"pgHbaRules"`
+	ActiveSessions  string           `json:"activeSessions"`
+	RecentLogins    string           `json:"recentLogins"`
+	AuthLogEvents   string           `json:"authLogEvents"`
+	ListeningPorts  string           `json:"listeningPorts"`
+	PgServiceStatus string           `json:"pgServiceStatus"`
+	Fail2BanStatus  string           `json:"fail2banStatus"`
+	DiskUsage       string           `json:"diskUsage"`
+	InodeUsage      string           `json:"inodeUsage"`
+	PgConfSummary   string           `json:"pgConfSummary"`
 	Notes           []string         `json:"notes"`
 }
 
@@ -603,6 +612,29 @@ for p in /etc/postgresql/*/main/pg_hba.conf; do
   (cat "$p" 2>/dev/null || sudo -n cat "$p" 2>/dev/null || true) | grep -vE '^[[:space:]]*(#|$)' || true
   break
 done
+echo "===WHO==="
+(who -u 2>/dev/null || w 2>/dev/null || true)
+echo "===LAST==="
+(last -n 20 -F 2>/dev/null || last -n 20 2>/dev/null || true)
+echo "===AUTHLOG==="
+(grep -iE 'Failed password|Invalid user|Accepted publickey|Accepted password|session opened' /var/log/auth.log 2>/dev/null || sudo -n grep -iE 'Failed password|Invalid user|Accepted publickey|Accepted password|session opened' /var/log/auth.log 2>/dev/null || true) | tail -n 35
+echo "===PORTS==="
+(ss -tulpn 2>/dev/null || sudo -n ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || true)
+echo "===PGSERVICE==="
+(systemctl status postgresql --no-pager -n 12 2>/dev/null || true)
+echo "===FAIL2BAN==="
+(fail2ban-client status 2>/dev/null || sudo -n fail2ban-client status 2>/dev/null || true)
+echo "===DISK==="
+(df -h 2>/dev/null || true)
+echo "===INODES==="
+(df -ih 2>/dev/null || true)
+echo "===PGCONF==="
+for p in /etc/postgresql/*/main/postgresql.conf; do
+  [ -e "$p" ] || continue
+  echo "# $p"
+  (cat "$p" 2>/dev/null || sudo -n cat "$p" 2>/dev/null || true) | grep -E '^[[:space:]]*(listen_addresses|port|max_connections|shared_buffers|effective_cache_size|work_mem|maintenance_work_mem|wal_level|archive_mode|max_wal_size|log_min_duration_statement|password_encryption|ssl)[[:space:]]*=' || true
+  break
+done
 `
 	outBytes, err := sess.CombinedOutput("sh -c " + shellQuoteSSH(script))
 	if err != nil && len(outBytes) == 0 {
@@ -621,6 +653,7 @@ func parseLinuxUsersOverview(raw string) *LinuxUsersOverview {
 		Notes:      []string{},
 	}
 	var ufwLines []string
+	var whoLines, lastLines, authLines, portLines, pgSvcLines, f2bLines, diskLines, inodeLines, pgConfLines []string
 
 	section := ""
 	var currentSudoFile string
@@ -658,7 +691,7 @@ func parseLinuxUsersOverview(raw string) *LinuxUsersOverview {
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
-		case "===HOST===", "===PASSWD===", "===GROUPS===", "===SSHD===", "===LOCK===", "===KEYS===", "===SUDOERS===", "===UFW===", "===PGHBA===":
+		case "===HOST===", "===PASSWD===", "===GROUPS===", "===SSHD===", "===LOCK===", "===KEYS===", "===SUDOERS===", "===UFW===", "===PGHBA===", "===WHO===", "===LAST===", "===AUTHLOG===", "===PORTS===", "===PGSERVICE===", "===FAIL2BAN===", "===DISK===", "===INODES===", "===PGCONF===":
 			flushSudo()
 			section = trimmed
 			continue
@@ -793,10 +826,55 @@ func parseLinuxUsersOverview(raw string) *LinuxUsersOverview {
 			} else if trimmed != "" {
 				res.PgHbaRules = append(res.PgHbaRules, trimmed)
 			}
+		case "===WHO===":
+			if trimmed != "" {
+				whoLines = append(whoLines, line)
+			}
+		case "===LAST===":
+			if trimmed != "" {
+				lastLines = append(lastLines, line)
+			}
+		case "===AUTHLOG===":
+			if trimmed != "" {
+				authLines = append(authLines, line)
+			}
+		case "===PORTS===":
+			if trimmed != "" {
+				portLines = append(portLines, line)
+			}
+		case "===PGSERVICE===":
+			if trimmed != "" {
+				pgSvcLines = append(pgSvcLines, line)
+			}
+		case "===FAIL2BAN===":
+			if trimmed != "" {
+				f2bLines = append(f2bLines, line)
+			}
+		case "===DISK===":
+			if trimmed != "" {
+				diskLines = append(diskLines, line)
+			}
+		case "===INODES===":
+			if trimmed != "" {
+				inodeLines = append(inodeLines, line)
+			}
+		case "===PGCONF===":
+			if trimmed != "" {
+				pgConfLines = append(pgConfLines, line)
+			}
 		}
 	}
 	flushSudo()
 	res.UfwStatus = strings.TrimSpace(strings.Join(ufwLines, "\n"))
+	res.ActiveSessions = strings.TrimSpace(strings.Join(whoLines, "\n"))
+	res.RecentLogins = strings.TrimSpace(strings.Join(lastLines, "\n"))
+	res.AuthLogEvents = strings.TrimSpace(strings.Join(authLines, "\n"))
+	res.ListeningPorts = strings.TrimSpace(strings.Join(portLines, "\n"))
+	res.PgServiceStatus = strings.TrimSpace(strings.Join(pgSvcLines, "\n"))
+	res.Fail2BanStatus = strings.TrimSpace(strings.Join(f2bLines, "\n"))
+	res.DiskUsage = strings.TrimSpace(strings.Join(diskLines, "\n"))
+	res.InodeUsage = strings.TrimSpace(strings.Join(inodeLines, "\n"))
+	res.PgConfSummary = strings.TrimSpace(strings.Join(pgConfLines, "\n"))
 
 	allowSet := map[string]bool{}
 	for _, au := range res.AllowUsers {

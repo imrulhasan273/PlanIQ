@@ -57,6 +57,15 @@ export interface LinuxUsersOverview {
   ufwStatus: string;
   pgHbaPath: string;
   pgHbaRules: string[];
+  activeSessions: string;
+  recentLogins: string;
+  authLogEvents: string;
+  listeningPorts: string;
+  pgServiceStatus: string;
+  fail2banStatus: string;
+  diskUsage: string;
+  inodeUsage: string;
+  pgConfSummary: string;
   notes: string[];
 }
 
@@ -65,7 +74,7 @@ interface LinuxUsersTreePanelProps {
   onPasteToTerminal?: (cmd: string) => void;
 }
 
-type PanelTab = 'users' | 'matrix' | 'groups' | 'builder' | 'security';
+type PanelTab = 'users' | 'matrix' | 'groups' | 'builder' | 'security' | 'audit' | 'health';
 
 const sq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 
@@ -357,6 +366,8 @@ export const LinuxUsersTreePanel: React.FC<LinuxUsersTreePanelProps> = ({
               { id: 'groups', label: `Groups (${filteredGroups.length})` },
               { id: 'builder', label: 'Builder' },
               { id: 'security', label: 'Security' },
+              { id: 'audit', label: 'Audit' },
+              { id: 'health', label: 'Health' },
             ] as const
           ).map((m) => (
             <button
@@ -977,6 +988,204 @@ export const LinuxUsersTreePanel: React.FC<LinuxUsersTreePanelProps> = ({
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        )}
+
+        {/* 6. LIVE SSH SESSIONS & LOGIN AUDIT */}
+        {data && viewMode === 'audit' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', marginBottom: 4 }}>
+                Active SSH Sessions (`who -u`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10.5,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                }}
+              >
+                {data.activeSessions || 'No active interactive sessions reported.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#38bdf8', marginBottom: 4 }}>
+                Recent Logins (`last -n 20`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10.5,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                  maxHeight: 190,
+                  overflowY: 'auto',
+                }}
+              >
+                {data.recentLogins || 'No wtmp login records available.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>
+                Auth Log Events (`/var/log/auth.log` — Accepted / Failed / Invalid User)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                  maxHeight: 220,
+                  overflowY: 'auto',
+                }}
+              >
+                {data.authLogEvents || 'No readable /var/log/auth.log events (may require root or passwordless sudo).'}
+              </pre>
+            </div>
+          </div>
+        )}
+
+        {/* 7. PORTS & SERVICES HEALTH */}
+        {data && viewMode === 'health' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#38bdf8', marginBottom: 4 }}>
+                Listening Ports (`ss -tulpn`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                  maxHeight: 180,
+                  overflowY: 'auto',
+                }}
+              >
+                {data.listeningPorts || 'Listening ports unavailable.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', marginBottom: 4 }}>
+                PostgreSQL Service (`systemctl status postgresql`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                  maxHeight: 170,
+                  overflowY: 'auto',
+                }}
+              >
+                {data.pgServiceStatus || 'systemctl status postgresql unavailable.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>
+                Fail2Ban (`fail2ban-client status`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10.5,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                }}
+              >
+                {data.fail2banStatus || 'fail2ban-client not installed or requires root/sudo.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#cbd5e1', marginBottom: 4 }}>
+                Disk Usage (`df -h`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                }}
+              >
+                {data.diskUsage || 'Disk usage unavailable.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4 }}>
+                Inode Usage (`df -ih`)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                }}
+              >
+                {data.inodeUsage || 'Inode usage unavailable.'}
+              </pre>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#38bdf8', marginBottom: 4 }}>
+                PostgreSQL Config (`postgresql.conf` Key Settings)
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#020617',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  fontSize: 10,
+                  whiteSpace: 'pre-wrap',
+                  color: '#cbd5e1',
+                }}
+              >
+                {data.pgConfSummary || 'postgresql.conf key settings unavailable.'}
+              </pre>
             </div>
           </div>
         )}

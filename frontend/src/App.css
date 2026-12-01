@@ -12972,12 +12972,29 @@ select.form-input {
 
 .ssh-console-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 12px;
   background: #0f172a;
   border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  flex-shrink: 0;
+}
+
+.ssh-console-header-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  gap: 6px 10px;
+}
+
+.ssh-console-window-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -12985,7 +13002,7 @@ select.form-input {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .ssh-console-title {
@@ -13033,7 +13050,10 @@ select.form-input {
 .ssh-console-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
 }
 
 .ssh-console-snippets {

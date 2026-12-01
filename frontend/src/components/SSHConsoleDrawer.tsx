@@ -24,6 +24,9 @@ import {
   Download,
   FileDown,
   Users,
+  Database,
+  Columns2,
+  Radio,
 } from 'lucide-react';
 import { LinuxUsersTreePanel } from './LinuxUsersTreePanel';
 import {
@@ -107,6 +110,15 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
   const tabRuntimesRef = useRef<Record<string, TabRuntime>>({});
   const activeTabIdRef = useRef<string>(activeTabId);
   activeTabIdRef.current = activeTabId;
+  const tabsRef = useRef<SSHTab[]>(tabs);
+  tabsRef.current = tabs;
+
+  const [broadcastMode, setBroadcastMode] = useState(false);
+  const broadcastRef = useRef<boolean>(false);
+  broadcastRef.current = broadcastMode;
+  const [splitPanes, setSplitPanes] = useState<string[]>([]);
+  const [paneWidths, setPaneWidths] = useState<number[]>([]);
+  const splitWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -304,7 +316,15 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
       });
 
       const dataDisp = term.onData((data) => {
-        WriteSSHConsoleTab(tab.id, data).catch(() => { });
+        if (broadcastRef.current) {
+          tabsRef.current.forEach((t) => {
+            if (t.connected) {
+              WriteSSHConsoleTab(t.id, data).catch(() => { });
+            }
+          });
+        } else {
+          WriteSSHConsoleTab(tab.id, data).catch(() => { });
+        }
       });
 
       const outEvent = `ssh:console:output:${tab.id}`;
@@ -405,6 +425,95 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
       }
       return next;
     });
+    setSplitPanes((prev) => {
+      const next = prev.filter((id) => id !== tabId);
+      if (next.length <= 1) {
+        setPaneWidths([]);
+        return [];
+      }
+      setPaneWidths(next.map(() => 100 / next.length));
+      return next;
+    });
+  };
+
+  const handleAddSplitPane = () => {
+    const base = splitPanes.length > 1 ? splitPanes : [activeTabId];
+    const unshown = tabs.find((t) => !base.includes(t.id));
+    let nextId: string;
+    if (unshown) {
+      nextId = unshown.id;
+    } else {
+      const num = nextTabNumRef.current++;
+      nextId = `tab-${num}`;
+      setTabs((prev) => [...prev, { id: nextId, title: `Shell ${num}`, connected: false }]);
+    }
+    const nextPanes = [...base, nextId];
+    setSplitPanes(nextPanes);
+    setPaneWidths(nextPanes.map(() => 100 / nextPanes.length));
+  };
+
+  const handleRemoveSplitPane = (tabId: string) => {
+    setSplitPanes((prev) => {
+      const next = prev.filter((id) => id !== tabId);
+      if (next.length <= 1) {
+        setPaneWidths([]);
+        return [];
+      }
+      setPaneWidths(next.map(() => 100 / next.length));
+      return next;
+    });
+  };
+
+  const handleUnsplit = () => {
+    setSplitPanes([]);
+    setPaneWidths([]);
+  };
+
+  const startSplitDrag = (dividerIdx: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const container = splitWrapperRef.current;
+    if (!container) return;
+    const totalW = container.getBoundingClientRect().width;
+    if (totalW <= 0) return;
+
+    const startX = e.clientX;
+    const initial =
+      paneWidths.length === splitPanes.length
+        ? [...paneWidths]
+        : splitPanes.map(() => 100 / splitPanes.length);
+
+    const onMove = (mv: MouseEvent) => {
+      const deltaPct = ((mv.clientX - startX) / totalW) * 100;
+      const combined = initial[dividerIdx] + initial[dividerIdx + 1];
+      const minPct = 12;
+      let left = initial[dividerIdx] + deltaPct;
+      if (left < minPct) left = minPct;
+      if (left > combined - minPct) left = combined - minPct;
+      const right = combined - left;
+      const updated = [...initial];
+      updated[dividerIdx] = left;
+      updated[dividerIdx + 1] = right;
+      setPaneWidths(updated);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleQuickPsql = () => {
+    const cmd = 'sudo -u postgres psql\r';
+    if (broadcastMode) {
+      tabs.forEach((t) => {
+        if (t.connected) WriteSSHConsoleTab(t.id, cmd).catch(() => { });
+      });
+    } else {
+      WriteSSHConsoleTab(activeTabId, cmd).catch(() => { });
+    }
+    activeRuntime?.term.focus();
   };
 
   const startResizeDrag = (e: React.MouseEvent) => {
@@ -543,7 +652,13 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
       return;
     }
     const payload = cmd.command.endsWith('\n') ? cmd.command : `${cmd.command}\n`;
-    WriteSSHConsoleTab(activeTabId, payload).catch(() => { });
+    if (broadcastMode) {
+      tabs.forEach((t) => {
+        if (t.connected) WriteSSHConsoleTab(t.id, payload).catch(() => { });
+      });
+    } else {
+      WriteSSHConsoleTab(activeTabId, payload).catch(() => { });
+    }
     activeRuntime?.term.focus();
     setIsCmdMenuOpen(false);
   };
@@ -617,7 +732,8 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
 
       {/* Header + Custom Commands Toolbar */}
       <div className="ssh-console-header">
-        <div className="ssh-console-title-group">
+        <div className="ssh-console-header-main">
+          <div className="ssh-console-title-group">
           <TerminalIcon size={14} color="#38bdf8" />
           <span className="ssh-console-title">DBA SSH Console</span>
           {sshTarget && <span className="ssh-console-target">{sshTarget}</span>}
@@ -753,6 +869,16 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
           </button>
           <button
             type="button"
+            className="ssh-console-icon-btn"
+            onClick={handleQuickPsql}
+            title="Launch psql as postgres in active shell (sudo -u postgres psql)"
+            style={{ width: 'auto', padding: '0 7px', gap: 4, fontSize: 11, fontWeight: 600, color: '#34d399' }}
+          >
+            <Database size={12} />
+            <span>psql</span>
+          </button>
+          <button
+            type="button"
             className={`ssh-console-icon-btn ${showUsersTree ? 'active' : ''}`}
             onClick={() => setShowUsersTree((v) => !v)}
             title="Preview Linux users, groups, SSH keys & sudoers permissions tree (read-only)"
@@ -822,6 +948,9 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
           >
             <Trash2 size={13} />
           </button>
+        </div>
+        </div>
+        <div className="ssh-console-window-controls">
           <button
             type="button"
             className="ssh-console-icon-btn"
@@ -959,6 +1088,75 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
           <Plus size={11} />
           <span>New Tab</span>
         </button>
+        <div style={{ flex: 1 }} />
+        <button
+          type="button"
+          onClick={handleAddSplitPane}
+          title="Add another side-by-side split terminal pane (2, 3, 4+)"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            padding: '3px 8px',
+            borderRadius: '5px',
+            border: splitPanes.length > 1 ? '1px solid rgba(56, 189, 248, 0.5)' : '1px solid rgba(148, 163, 184, 0.25)',
+            background: splitPanes.length > 1 ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+            color: splitPanes.length > 1 ? '#38bdf8' : '#94a3b8',
+            fontSize: '11px',
+            fontWeight: 600,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Columns2 size={11} />
+          <span>{splitPanes.length > 1 ? `+ Split (${splitPanes.length})` : 'Split'}</span>
+        </button>
+        {splitPanes.length > 1 && (
+          <button
+            type="button"
+            onClick={handleUnsplit}
+            title="Return to single-pane terminal"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '3px 8px',
+              borderRadius: '5px',
+              border: '1px solid rgba(244, 63, 94, 0.45)',
+              background: 'rgba(244, 63, 94, 0.12)',
+              color: '#fda4af',
+              fontSize: '11px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <X size={11} />
+            <span>Unsplit</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setBroadcastMode((v) => !v)}
+          title="Broadcast typed input and custom commands to ALL connected SSH tabs"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            padding: '3px 8px',
+            borderRadius: '5px',
+            border: broadcastMode ? '1px solid rgba(245, 158, 11, 0.6)' : '1px solid rgba(148, 163, 184, 0.25)',
+            background: broadcastMode ? 'rgba(245, 158, 11, 0.16)' : 'transparent',
+            color: broadcastMode ? '#fbbf24' : '#94a3b8',
+            fontSize: '11px',
+            fontWeight: 600,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Radio size={11} />
+          <span>{broadcastMode ? `Broadcast (${tabs.filter((t) => t.connected).length})` : 'Broadcast'}</span>
+        </button>
       </div>
 
       {/* Inline Quick Download Bar */}
@@ -1075,28 +1273,130 @@ export const SSHConsoleDrawer: React.FC<SSHConsoleDrawerProps> = ({
         }}
         onDrop={handleDropUpload}
       >
-        <div style={{ position: 'relative', flex: 1, minWidth: 0, height: '100%' }}>
-          {tabs.map((tab) => (
-            <div
-              key={tab.id}
-              ref={(el) => {
-                tabContainersRef.current[tab.id] = el;
-              }}
-              className="ssh-console-viewport"
-              style={{
-                display: tab.id === activeTabId ? 'block' : 'none',
-                width: '100%',
-                height: '100%',
-              }}
-            />
-          ))}
+        <div
+          ref={splitWrapperRef}
+          style={{ position: 'relative', flex: 1, minWidth: 0, height: '100%', display: 'flex' }}
+        >
+          {(() => {
+            const validSplit = splitPanes.filter((id) => tabs.some((t) => t.id === id));
+            const isSplitActive = validSplit.length > 1;
+            const weights =
+              paneWidths.length === validSplit.length
+                ? paneWidths
+                : validSplit.map(() => 100 / Math.max(1, validSplit.length));
+
+            return (
+              <>
+                {tabs.map((tab) => {
+                  const splitIdx = isSplitActive ? validSplit.indexOf(tab.id) : -1;
+                  const isVisible = isSplitActive ? splitIdx !== -1 : tab.id === activeTabId;
+                  const isFocused = tab.id === activeTabId;
+                  return (
+                    <div
+                      key={tab.id}
+                      onMouseDown={() => {
+                        setActiveTabId(tab.id);
+                        tabRuntimesRef.current[tab.id]?.term.focus();
+                      }}
+                      style={{
+                        display: isVisible ? 'flex' : 'none',
+                        flexDirection: 'column',
+                        flex: isSplitActive && isVisible ? `${weights[splitIdx]} 1 0%` : '1 1 100%',
+                        minWidth: isSplitActive ? 120 : 0,
+                        height: '100%',
+                        order: isSplitActive && splitIdx !== -1 ? splitIdx * 2 : 99,
+                      }}
+                    >
+                      {isSplitActive && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '2px 8px',
+                            background: isFocused ? 'rgba(56, 189, 248, 0.14)' : 'rgba(15, 23, 42, 0.9)',
+                            borderBottom: `1px solid ${isFocused ? 'rgba(56, 189, 248, 0.45)' : 'rgba(148, 163, 184, 0.16)'}`,
+                            fontSize: 10.5,
+                            color: isFocused ? '#38bdf8' : '#94a3b8',
+                            fontWeight: 600,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <span
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: '50%',
+                                background: tab.connected ? '#34d399' : '#64748b',
+                              }}
+                            />
+                            {tab.title}
+                            {isFocused && <span style={{ fontSize: 9.5, opacity: 0.85 }}>(Active)</span>}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveSplitPane(tab.id);
+                            }}
+                            title={`Remove ${tab.title} from split`}
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: '#94a3b8',
+                              cursor: 'pointer',
+                              padding: 0,
+                              display: 'inline-flex',
+                            }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      )}
+                      <div
+                        ref={(el) => {
+                          tabContainersRef.current[tab.id] = el;
+                        }}
+                        className="ssh-console-viewport"
+                        style={{ flex: 1, minHeight: 0, width: '100%' }}
+                      />
+                    </div>
+                  );
+                })}
+                {isSplitActive &&
+                  validSplit.slice(0, -1).map((id, idx) => (
+                    <div
+                      key={`split-divider-${id}`}
+                      onMouseDown={(e) => startSplitDrag(idx, e)}
+                      title="Drag to resize split panes"
+                      style={{
+                        order: idx * 2 + 1,
+                        width: 5,
+                        cursor: 'col-resize',
+                        background: 'rgba(56, 189, 248, 0.22)',
+                        borderLeft: '1px solid rgba(56, 189, 248, 0.4)',
+                        borderRight: '1px solid rgba(15, 23, 42, 0.9)',
+                        flexShrink: 0,
+                      }}
+                    />
+                  ))}
+              </>
+            );
+          })()}
         </div>
 
         {showUsersTree && (
           <LinuxUsersTreePanel
             onClose={() => setShowUsersTree(false)}
             onPasteToTerminal={(cmd) => {
-              WriteSSHConsoleTab(activeTabId, cmd);
+              if (broadcastMode) {
+                tabs.forEach((t) => {
+                  if (t.connected) WriteSSHConsoleTab(t.id, cmd).catch(() => { });
+                });
+              } else {
+                WriteSSHConsoleTab(activeTabId, cmd).catch(() => { });
+              }
               tabRuntimesRef.current[activeTabId]?.term.focus();
             }}
           />
