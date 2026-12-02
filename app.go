@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1044,6 +1045,12 @@ func (a *App) RunPgSecurityAudit() ([]livedb.SecurityAuditFinding, error) {
 	return client.PgRunSecurityAudit(a.ctx)
 }
 
+// GetPgSchemaERGraph returns all tables, columns, indexes, FK cardinalities, and RBAC overlay for the ER Map.
+func (a *App) GetPgSchemaERGraph(roleName string) (*livedb.PgERGraph, error) {
+	client := livedb.GetClient()
+	return client.PgGetSchemaERGraph(a.ctx, roleName)
+}
+
 // ExecutePgRbacScript runs a DDL script in a transaction on the connected database.
 func (a *App) ExecutePgRbacScript(ddl string) error {
 	client := livedb.GetClient()
@@ -2034,6 +2041,255 @@ func (a *App) OpenBackupFolderInOS(targetPath string) error {
 	default:
 		return exec.Command("xdg-open", dir).Start()
 	}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PostgreSQL Multi-DB Compare Studio
+// ─────────────────────────────────────────────────────────────────────────────
+
+func resolvePgCompareTargetConfig(profileID string, dbOverride string) (livedb.ConnectionConfig, error) {
+	pid := strings.TrimSpace(profileID)
+	if pid == "" || pid == "__active__" {
+		client := livedb.GetClient()
+		cfg, ok := client.GetActiveConfig()
+		if !ok {
+			return livedb.ConnectionConfig{}, fmt.Errorf("no active database connection")
+		}
+		if strings.ToLower(strings.TrimSpace(cfg.Engine)) != "postgresql" && cfg.Port != 5432 {
+			return livedb.ConnectionConfig{}, fmt.Errorf("active connection is not PostgreSQL")
+		}
+		// Active client already binds 127.0.0.1:localPort when tunneled; don't re-dial SSH tunnel.
+		if client.GetStatus().SshTunneled {
+			cfg.SSHTunnel = nil
+		}
+		if strings.TrimSpace(dbOverride) != "" {
+			cfg.Database = strings.TrimSpace(dbOverride)
+		}
+		return cfg, nil
+	}
+
+	store, err := configdb.GetDB()
+	if err != nil {
+		return livedb.ConnectionConfig{}, err
+	}
+	list, err := store.GetDBConnections()
+	if err != nil {
+		return livedb.ConnectionConfig{}, err
+	}
+	for _, p := range list {
+		if p.ID == pid {
+			cfg := profileToLiveConfig(p)
+			if strings.TrimSpace(dbOverride) != "" {
+				cfg.Database = strings.TrimSpace(dbOverride)
+			}
+			return cfg, nil
+		}
+	}
+	return livedb.ConnectionConfig{}, fmt.Errorf("saved connection profile %q not found", profileID)
+}
+
+func resolvePgCompareTargets(inputs []livedb.PgCompareTargetInput) ([]livedb.PgCompareResolvedTarget, error) {
+	resolved := make([]livedb.PgCompareResolvedTarget, 0, len(inputs))
+	for _, in := range inputs {
+		if strings.TrimSpace(in.SnapshotID) != "" || in.ProfileID == "__snapshot__" {
+			store, err := configdb.GetDB()
+			if err != nil {
+				return nil, err
+			}
+			rec, err := store.GetSchemaSnapshot(strings.TrimSpace(in.SnapshotID))
+			if err != nil {
+				return nil, fmt.Errorf("snapshot %q not found: %w", in.Label, err)
+			}
+			var snap livedb.PgMultiSnapshot
+			if err := json.Unmarshal([]byte(rec.SnapshotJSON), &snap); err != nil {
+				return nil, fmt.Errorf("decode snapshot %q: %w", rec.Name, err)
+			}
+			resolved = append(resolved, livedb.PgCompareResolvedTarget{
+				PgCompareTargetInput: in,
+				PreloadedSnapshot:    &snap,
+			})
+			continue
+		}
+		cfg, err := resolvePgCompareTargetConfig(in.ProfileID, in.Database)
+		if err != nil {
+			return nil, fmt.Errorf("target %q: %w", in.Label, err)
+		}
+		resolved = append(resolved, livedb.PgCompareResolvedTarget{
+			PgCompareTargetInput: in,
+			Config:               cfg,
+		})
+	}
+	return resolved, nil
+}
+
+// ListPgCompareDatabases returns non-template databases on the active server or a saved PG profile.
+func (a *App) ListPgCompareDatabases(profileID string) ([]string, error) {
+	cfg, err := resolvePgCompareTargetConfig(profileID, "")
+	if err != nil {
+		return nil, err
+	}
+	return livedb.ListPgDatabasesForConfig(a.ctx, cfg)
+}
+
+// LoadPgCompareScopeCatalog returns the deduplicated union of schemas and tables across compare targets.
+func (a *App) LoadPgCompareScopeCatalog(targets []livedb.PgCompareTargetInput) (*livedb.PgCompareCatalogInfo, error) {
+	resolved, err := resolvePgCompareTargets(targets)
+	if err != nil {
+		return nil, err
+	}
+	return livedb.LoadPgCompareScopeCatalog(a.ctx, resolved)
+}
+
+// ComparePgDatabases runs an N-way PostgreSQL comparison across multiple targets and scope filters.
+func (a *App) ComparePgDatabases(req livedb.PgMultiCompareRequest) (*livedb.PgMultiCompareReport, error) {
+	resolved, err := resolvePgCompareTargets(req.Targets)
+	if err != nil {
+		return nil, err
+	}
+	return livedb.ComparePgDatabases(a.ctx, resolved, req.Options)
+}
+
+// SavePgCompareReportFile saves a generated Multi-DB Compare report (HTML, CSV, MD, JSON, SQL) via dialog.
+func (a *App) SavePgCompareReportFile(defaultFilename string, content string, format string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("application context unavailable")
+	}
+	ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(format)), ".")
+	if ext == "" {
+		ext = "html"
+	}
+	display := "Report Files (*." + ext + ")"
+	switch ext {
+	case "html":
+		display = "HTML Report (*.html)"
+	case "csv":
+		display = "CSV File (*.csv)"
+	case "md":
+		display = "Markdown Report (*.md)"
+	case "json":
+		display = "JSON Report (*.json)"
+	case "sql":
+		display = "PostgreSQL Sync Script (*.sql)"
+	}
+	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Export Multi-DB Comparison Report",
+		DefaultFilename: defaultFilename,
+		Filters:         []runtime.FileFilter{{DisplayName: display, Pattern: "*." + ext}},
+	})
+	if err != nil || strings.TrimSpace(p) == "" {
+		return "", err
+	}
+	if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// CapturePgCompareSnapshot captures a live PostgreSQL schema snapshot and saves it to SQLite
+// for Time-Travel Drift comparisons (e.g., PROD Today vs PROD Last Week).
+func (a *App) CapturePgCompareSnapshot(
+	profileID string,
+	database string,
+	name string,
+	tag string,
+	environment string,
+) (*configdb.PgSchemaSnapshotSummary, error) {
+	cfg, err := resolvePgCompareTargetConfig(profileID, database)
+	if err != nil {
+		return nil, err
+	}
+	snap, schemaCnt, tableCnt, objCnt, err := livedb.CapturePgSchemaSnapshot(a.ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return nil, fmt.Errorf("encode schema snapshot: %w", err)
+	}
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	dbName := strings.TrimSpace(cfg.Database)
+	if dbName == "" {
+		dbName = strings.TrimSpace(database)
+	}
+	snapName := strings.TrimSpace(name)
+	if snapName == "" {
+		snapName = fmt.Sprintf("%s · %s", dbName, time.Now().Format("2006-01-02 15:04"))
+	}
+	envVal := strings.TrimSpace(environment)
+	if envVal == "" {
+		envVal = cfg.Environment
+	}
+	srcLabel := fmt.Sprintf("%s:%d/%s", cfg.Server, cfg.Port, dbName)
+	return store.SaveSchemaSnapshot(configdb.PgSchemaSnapshotRecord{
+		PgSchemaSnapshotSummary: configdb.PgSchemaSnapshotSummary{
+			Name:         snapName,
+			Tag:          tag,
+			SourceLabel:  srcLabel,
+			Environment:  envVal,
+			DatabaseName: dbName,
+			SchemaCount:  schemaCnt,
+			TableCount:   tableCnt,
+			ObjectCount:  objCnt,
+			SizeBytes:    int64(len(raw)),
+		},
+		SnapshotJSON: string(raw),
+	})
+}
+
+// ListPgCompareSnapshots lists saved PostgreSQL schema snapshots metadata from SQLite.
+func (a *App) ListPgCompareSnapshots() ([]configdb.PgSchemaSnapshotSummary, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListSchemaSnapshots()
+}
+
+// DeletePgCompareSnapshot removes a saved PostgreSQL schema snapshot from SQLite.
+func (a *App) DeletePgCompareSnapshot(id string) error {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return err
+	}
+	return store.DeleteSchemaSnapshot(id)
+}
+
+// SavePgComparePreset saves or updates a reusable Multi-DB Compare preset in SQLite.
+func (a *App) SavePgComparePreset(id string, name string, description string, payloadJSON string) (*configdb.PgComparePreset, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, fmt.Errorf("preset name is required")
+	}
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.SaveComparePreset(configdb.PgComparePreset{
+		ID:          id,
+		Name:        name,
+		Description: description,
+		PayloadJSON: payloadJSON,
+	})
+}
+
+// ListPgComparePresets lists all saved Multi-DB Compare presets from SQLite.
+func (a *App) ListPgComparePresets() ([]configdb.PgComparePreset, error) {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListComparePresets()
+}
+
+// DeletePgComparePreset deletes a saved Multi-DB Compare preset from SQLite.
+func (a *App) DeletePgComparePreset(id string) error {
+	store, err := configdb.GetDB()
+	if err != nil {
+		return err
+	}
+	return store.DeleteComparePreset(id)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -5,6 +5,24 @@ import './style.css'
 import App from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
+// Prevent global full-page zoom (Ctrl+Wheel, pinch, Ctrl +/-/0) while allowing element-level canvas zoom
+window.addEventListener(
+  'wheel',
+  (e: WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if ((e.ctrlKey || e.metaKey) && ['+', '=', '-', '_', '0'].includes(e.key)) {
+    e.preventDefault();
+  }
+});
+window.addEventListener('gesturestart', (e: Event) => e.preventDefault());
+window.addEventListener('gesturechange', (e: Event) => e.preventDefault());
+
 const container = document.getElementById('root')
 
 const root = createRoot(container!)

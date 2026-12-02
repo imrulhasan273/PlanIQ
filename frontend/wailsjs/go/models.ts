@@ -306,6 +306,60 @@ export namespace configdb {
 	        this.updatedAt = source["updatedAt"];
 	    }
 	}
+	export class PgComparePreset {
+	    id: string;
+	    name: string;
+	    description?: string;
+	    payloadJson: string;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgComparePreset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.payloadJson = source["payloadJson"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class PgSchemaSnapshotSummary {
+	    id: string;
+	    name: string;
+	    tag?: string;
+	    sourceLabel?: string;
+	    environment?: string;
+	    databaseName: string;
+	    schemaCount: number;
+	    tableCount: number;
+	    objectCount: number;
+	    sizeBytes: number;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgSchemaSnapshotSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.tag = source["tag"];
+	        this.sourceLabel = source["sourceLabel"];
+	        this.environment = source["environment"];
+	        this.databaseName = source["databaseName"];
+	        this.schemaCount = source["schemaCount"];
+	        this.tableCount = source["tableCount"];
+	        this.objectCount = source["objectCount"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
 	export class SSHCustomCommand {
 	    id: string;
 	    name: string;
@@ -1403,6 +1457,202 @@ export namespace livedb {
 	        this.isGrantable = source["isGrantable"];
 	    }
 	}
+	export class PgCompareAttributeDiff {
+	    field: string;
+	    values: Record<string, string>;
+	    allMatch: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareAttributeDiff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.field = source["field"];
+	        this.values = source["values"];
+	        this.allMatch = source["allMatch"];
+	    }
+	}
+	export class PgCompareCatalogInfo {
+	    schemas: string[];
+	    tablesBySchema: Record<string, Array<string>>;
+	    allTables: string[];
+	    targetErrors?: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareCatalogInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schemas = source["schemas"];
+	        this.tablesBySchema = source["tablesBySchema"];
+	        this.allTables = source["allTables"];
+	        this.targetErrors = source["targetErrors"];
+	    }
+	}
+	export class PgCompareColumnDiff {
+	    columnName: string;
+	    status: string;
+	    definitions: Record<string, string>;
+	    diffReasons?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareColumnDiff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.columnName = source["columnName"];
+	        this.status = source["status"];
+	        this.definitions = source["definitions"];
+	        this.diffReasons = source["diffReasons"];
+	    }
+	}
+	export class PgCompareDbSummary {
+	    targetId: string;
+	    label: string;
+	    environment?: string;
+	    database: string;
+	    isBaseline: boolean;
+	    connected: boolean;
+	    error?: string;
+	    durationMs: number;
+	    totalObjects: number;
+	    matched: number;
+	    mismatched: number;
+	    missing: number;
+	    extra: number;
+	    parityPercent: number;
+	    syncSql: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareDbSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.targetId = source["targetId"];
+	        this.label = source["label"];
+	        this.environment = source["environment"];
+	        this.database = source["database"];
+	        this.isBaseline = source["isBaseline"];
+	        this.connected = source["connected"];
+	        this.error = source["error"];
+	        this.durationMs = source["durationMs"];
+	        this.totalObjects = source["totalObjects"];
+	        this.matched = source["matched"];
+	        this.mismatched = source["mismatched"];
+	        this.missing = source["missing"];
+	        this.extra = source["extra"];
+	        this.parityPercent = source["parityPercent"];
+	        this.syncSql = source["syncSql"];
+	    }
+	}
+	export class PgCompareObjectCell {
+	    status: string;
+	    summary: string;
+	    definition: string;
+	    rowCount?: number;
+	    dataHash?: string;
+	    syncSql?: string;
+	    isBreaking?: boolean;
+	    riskLevel?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareObjectCell(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.summary = source["summary"];
+	        this.definition = source["definition"];
+	        this.rowCount = source["rowCount"];
+	        this.dataHash = source["dataHash"];
+	        this.syncSql = source["syncSql"];
+	        this.isBreaking = source["isBreaking"];
+	        this.riskLevel = source["riskLevel"];
+	    }
+	}
+	export class PgCompareObjectRow {
+	    key: string;
+	    category: string;
+	    schema: string;
+	    name: string;
+	    parentTable?: string;
+	    overallStatus: string;
+	    diffSummary: string;
+	    cells: Record<string, PgCompareObjectCell>;
+	    columnDiffs?: PgCompareColumnDiff[];
+	    attributeDiffs?: PgCompareAttributeDiff[];
+	    isBreaking?: boolean;
+	    riskLevel?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareObjectRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.category = source["category"];
+	        this.schema = source["schema"];
+	        this.name = source["name"];
+	        this.parentTable = source["parentTable"];
+	        this.overallStatus = source["overallStatus"];
+	        this.diffSummary = source["diffSummary"];
+	        this.cells = this.convertValues(source["cells"], PgCompareObjectCell, true);
+	        this.columnDiffs = this.convertValues(source["columnDiffs"], PgCompareColumnDiff);
+	        this.attributeDiffs = this.convertValues(source["attributeDiffs"], PgCompareAttributeDiff);
+	        this.isBreaking = source["isBreaking"];
+	        this.riskLevel = source["riskLevel"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PgCompareTargetInput {
+	    id: string;
+	    label: string;
+	    profileId: string;
+	    environment?: string;
+	    database: string;
+	    isBaseline: boolean;
+	    snapshotId?: string;
+	    snapshotAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgCompareTargetInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.profileId = source["profileId"];
+	        this.environment = source["environment"];
+	        this.database = source["database"];
+	        this.isBaseline = source["isBaseline"];
+	        this.snapshotId = source["snapshotId"];
+	        this.snapshotAt = source["snapshotAt"];
+	    }
+	}
 	export class PgExtensionEntry {
 	    name: string;
 	    version: string;
@@ -1670,6 +1920,219 @@ export namespace livedb {
 	        this.isGrantable = source["isGrantable"];
 	    }
 	}
+	export class PgERColumn {
+	    ordinal: number;
+	    name: string;
+	    dataType: string;
+	    isNullable: boolean;
+	    defaultVal?: string;
+	    isPk: boolean;
+	    isFk: boolean;
+	    isUnique: boolean;
+	    isIndexed: boolean;
+	    comment?: string;
+	    roleCanSelect: boolean;
+	    roleCanInsert: boolean;
+	    roleCanUpdate: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgERColumn(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ordinal = source["ordinal"];
+	        this.name = source["name"];
+	        this.dataType = source["dataType"];
+	        this.isNullable = source["isNullable"];
+	        this.defaultVal = source["defaultVal"];
+	        this.isPk = source["isPk"];
+	        this.isFk = source["isFk"];
+	        this.isUnique = source["isUnique"];
+	        this.isIndexed = source["isIndexed"];
+	        this.comment = source["comment"];
+	        this.roleCanSelect = source["roleCanSelect"];
+	        this.roleCanInsert = source["roleCanInsert"];
+	        this.roleCanUpdate = source["roleCanUpdate"];
+	    }
+	}
+	export class PgERRelation {
+	    id: string;
+	    constraintName: string;
+	    sourceTable: string;
+	    targetTable: string;
+	    sourceColumns: string[];
+	    targetColumns: string[];
+	    cardinality: string;
+	    isSelfRef: boolean;
+	    isNullableFk: boolean;
+	    isUniqueFk: boolean;
+	    isIndexedFk: boolean;
+	    onDelete: string;
+	    onUpdate: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgERRelation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.constraintName = source["constraintName"];
+	        this.sourceTable = source["sourceTable"];
+	        this.targetTable = source["targetTable"];
+	        this.sourceColumns = source["sourceColumns"];
+	        this.targetColumns = source["targetColumns"];
+	        this.cardinality = source["cardinality"];
+	        this.isSelfRef = source["isSelfRef"];
+	        this.isNullableFk = source["isNullableFk"];
+	        this.isUniqueFk = source["isUniqueFk"];
+	        this.isIndexedFk = source["isIndexedFk"];
+	        this.onDelete = source["onDelete"];
+	        this.onUpdate = source["onUpdate"];
+	    }
+	}
+	export class PgERIndex {
+	    name: string;
+	    isUnique: boolean;
+	    isPrimary: boolean;
+	    method: string;
+	    columns: string[];
+	    definition: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgERIndex(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.isUnique = source["isUnique"];
+	        this.isPrimary = source["isPrimary"];
+	        this.method = source["method"];
+	        this.columns = source["columns"];
+	        this.definition = source["definition"];
+	    }
+	}
+	export class PgERTable {
+	    id: string;
+	    schema: string;
+	    name: string;
+	    kind: string;
+	    owner: string;
+	    rowEstimate: number;
+	    sizeBytes: number;
+	    comment?: string;
+	    rlsEnabled: boolean;
+	    forceRls: boolean;
+	    rlsPolicyCount: number;
+	    hasPk: boolean;
+	    isJunctionTable: boolean;
+	    partitionCount: number;
+	    columns: PgERColumn[];
+	    indexes: PgERIndex[];
+	    checkConstraints: string[];
+	    roleAccessLevel: string;
+	    rolePrivileges: string[];
+	    hasColumnPrivs: boolean;
+	    dependencyGaps?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PgERTable(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.schema = source["schema"];
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.owner = source["owner"];
+	        this.rowEstimate = source["rowEstimate"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.comment = source["comment"];
+	        this.rlsEnabled = source["rlsEnabled"];
+	        this.forceRls = source["forceRls"];
+	        this.rlsPolicyCount = source["rlsPolicyCount"];
+	        this.hasPk = source["hasPk"];
+	        this.isJunctionTable = source["isJunctionTable"];
+	        this.partitionCount = source["partitionCount"];
+	        this.columns = this.convertValues(source["columns"], PgERColumn);
+	        this.indexes = this.convertValues(source["indexes"], PgERIndex);
+	        this.checkConstraints = source["checkConstraints"];
+	        this.roleAccessLevel = source["roleAccessLevel"];
+	        this.rolePrivileges = source["rolePrivileges"];
+	        this.hasColumnPrivs = source["hasColumnPrivs"];
+	        this.dependencyGaps = source["dependencyGaps"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PgERGraph {
+	    database: string;
+	    roleName: string;
+	    roleIsSuperuser: boolean;
+	    schemas: string[];
+	    tables: PgERTable[];
+	    relations: PgERRelation[];
+	    unindexedFkCount: number;
+	    noPkTableCount: number;
+	    dependencyGapCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgERGraph(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.database = source["database"];
+	        this.roleName = source["roleName"];
+	        this.roleIsSuperuser = source["roleIsSuperuser"];
+	        this.schemas = source["schemas"];
+	        this.tables = this.convertValues(source["tables"], PgERTable);
+	        this.relations = this.convertValues(source["relations"], PgERRelation);
+	        this.unindexedFkCount = source["unindexedFkCount"];
+	        this.noPkTableCount = source["noPkTableCount"];
+	        this.dependencyGapCount = source["dependencyGapCount"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
 	
 	
 	export class PgForeignDataWrapper {
@@ -1718,6 +2181,146 @@ export namespace livedb {
 	}
 	
 	
+	export class PgMultiCompareOptions {
+	    scopeMode: string;
+	    schemas: string[];
+	    tables: string[];
+	    includeTables: boolean;
+	    includeIndexes: boolean;
+	    includeConstraints: boolean;
+	    includeViews: boolean;
+	    includeFunctions: boolean;
+	    includeTriggers: boolean;
+	    includeSequences: boolean;
+	    includeTypes: boolean;
+	    includeExtensions: boolean;
+	    includeRls: boolean;
+	    rowCountMode: string;
+	    includeDataChecksum: boolean;
+	    includePrivileges: boolean;
+	    ignoreWhitespace: boolean;
+	    ignoreColumnOrder: boolean;
+	    ignoreSequenceValue: boolean;
+	    ignoreComments: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgMultiCompareOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.scopeMode = source["scopeMode"];
+	        this.schemas = source["schemas"];
+	        this.tables = source["tables"];
+	        this.includeTables = source["includeTables"];
+	        this.includeIndexes = source["includeIndexes"];
+	        this.includeConstraints = source["includeConstraints"];
+	        this.includeViews = source["includeViews"];
+	        this.includeFunctions = source["includeFunctions"];
+	        this.includeTriggers = source["includeTriggers"];
+	        this.includeSequences = source["includeSequences"];
+	        this.includeTypes = source["includeTypes"];
+	        this.includeExtensions = source["includeExtensions"];
+	        this.includeRls = source["includeRls"];
+	        this.rowCountMode = source["rowCountMode"];
+	        this.includeDataChecksum = source["includeDataChecksum"];
+	        this.includePrivileges = source["includePrivileges"];
+	        this.ignoreWhitespace = source["ignoreWhitespace"];
+	        this.ignoreColumnOrder = source["ignoreColumnOrder"];
+	        this.ignoreSequenceValue = source["ignoreSequenceValue"];
+	        this.ignoreComments = source["ignoreComments"];
+	    }
+	}
+	export class PgMultiCompareReport {
+	    generatedAt: string;
+	    baselineId: string;
+	    baselineLabel: string;
+	    scopeMode: string;
+	    selectedSchemas?: string[];
+	    selectedTables?: string[];
+	    durationMs: number;
+	    totalObjects: number;
+	    matchedObjects: number;
+	    mismatchedObjects: number;
+	    missingObjects: number;
+	    extraObjects: number;
+	    overallParityPercent: number;
+	    summaries: PgCompareDbSummary[];
+	    rows: PgCompareObjectRow[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PgMultiCompareReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.generatedAt = source["generatedAt"];
+	        this.baselineId = source["baselineId"];
+	        this.baselineLabel = source["baselineLabel"];
+	        this.scopeMode = source["scopeMode"];
+	        this.selectedSchemas = source["selectedSchemas"];
+	        this.selectedTables = source["selectedTables"];
+	        this.durationMs = source["durationMs"];
+	        this.totalObjects = source["totalObjects"];
+	        this.matchedObjects = source["matchedObjects"];
+	        this.mismatchedObjects = source["mismatchedObjects"];
+	        this.missingObjects = source["missingObjects"];
+	        this.extraObjects = source["extraObjects"];
+	        this.overallParityPercent = source["overallParityPercent"];
+	        this.summaries = this.convertValues(source["summaries"], PgCompareDbSummary);
+	        this.rows = this.convertValues(source["rows"], PgCompareObjectRow);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PgMultiCompareRequest {
+	    targets: PgCompareTargetInput[];
+	    options: PgMultiCompareOptions;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgMultiCompareRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.targets = this.convertValues(source["targets"], PgCompareTargetInput);
+	        this.options = this.convertValues(source["options"], PgMultiCompareOptions);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PgObjectPrivilege {
 	    objectSchema: string;
 	    objectName: string;

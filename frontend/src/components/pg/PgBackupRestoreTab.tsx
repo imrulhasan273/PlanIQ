@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ShieldAlert,
   ArrowRightLeft,
+  GitCompareArrows,
   Copy,
   Check,
   Save,
@@ -61,6 +62,7 @@ import { RestorePanel } from './backup/subtabs/RestorePanel';
 import { JobHistoryPanel } from './backup/subtabs/JobHistoryPanel';
 import { DirectClonePanel } from './backup/subtabs/DirectClonePanel';
 import { DbSyncPanel } from './backup/subtabs/DbSyncPanel';
+import { DbComparePanel } from './backup/subtabs/DbComparePanel';
 import { VaultSchedulePanel } from './backup/subtabs/VaultSchedulePanel';
 import { LiveCommandConsole } from './backup/components/LiveCommandConsole';
 import './rbac/rbac.css';
@@ -71,7 +73,7 @@ interface PgBackupRestoreTabProps {
   onOpenConnections?: () => void;
 }
 
-type StudioSubTab = 'logical' | 'physical' | 'clone' | 'restore' | 'sync' | 'vault' | 'history';
+type StudioSubTab = 'logical' | 'physical' | 'clone' | 'restore' | 'sync' | 'compare' | 'vault' | 'history';
 
 export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
   liveStatus,
@@ -690,6 +692,7 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
                 { key: 'clone', label: 'Direct Clone', icon: <ArrowRightLeft size={13} /> },
                 { key: 'restore', label: 'Restore & TOC', icon: <RotateCcw size={13} /> },
                 { key: 'sync', label: 'Replication & Sync', icon: <RefreshCw size={13} /> },
+                { key: 'compare', label: 'DB Compare', icon: <GitCompareArrows size={13} /> },
                 { key: 'vault', label: 'Vault & Schedules', icon: <Save size={13} /> },
                 {
                   key: 'history',
@@ -800,6 +803,14 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
               />
             )}
 
+            {subTab === 'compare' && (
+              <DbComparePanel
+                catalog={catalog}
+                liveStatus={liveStatus}
+                savedPgProfiles={savedPgProfiles}
+              />
+            )}
+
             {subTab === 'vault' && (
               <VaultSchedulePanel
                 catalog={catalog}
@@ -840,23 +851,25 @@ export const PgBackupRestoreTab: React.FC<PgBackupRestoreTabProps> = ({
           </div>
         </div>
 
-        {/* Always-Visible CLI Preview & Streaming Console */}
-        <LiveCommandConsole
-          preview={preview}
-          previewError={previewError}
-          actionLabel={actionLabel}
-          actionDisabled={actionDisabled}
-          isRunning={isRunning}
-          jobStatus={jobStatus}
-          progress={progress}
-          logs={logs}
-          outputPathForFolder={folderForConsole}
-          onRun={handleRunClick}
-          onCancel={handleCancel}
-          onClearLogs={() => setLogs([])}
-          onRefreshPreview={refreshPreview}
-          onOpenFolder={(p) => OpenBackupFolderInOS(p).catch(() => { })}
-        />
+        {/* Always-Visible CLI Preview & Streaming Console (hidden in full-width DB Compare mode) */}
+        {subTab !== 'compare' && (
+          <LiveCommandConsole
+            preview={preview}
+            previewError={previewError}
+            actionLabel={actionLabel}
+            actionDisabled={actionDisabled}
+            isRunning={isRunning}
+            jobStatus={jobStatus}
+            progress={progress}
+            logs={logs}
+            outputPathForFolder={folderForConsole}
+            onRun={handleRunClick}
+            onCancel={handleCancel}
+            onClearLogs={() => setLogs([])}
+            onRefreshPreview={refreshPreview}
+            onOpenFolder={(p) => OpenBackupFolderInOS(p).catch(() => { })}
+          />
+        )}
       </div>
 
       {/* Automation Script Export Modal (.ps1 / .sh) */}

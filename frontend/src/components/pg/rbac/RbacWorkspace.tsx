@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import {
   Grid3X3,
+  Network,
   Star,
   Shield,
   Link2,
@@ -25,12 +26,14 @@ import { RoleSettings } from './subtabs/RoleSettings';
 import { SecurityAuditor } from './subtabs/SecurityAuditor';
 import { RoleMemberships } from './subtabs/RoleMemberships';
 import { RoleCompare } from './subtabs/RoleCompare';
+import { SchemaErDiagram } from './subtabs/SchemaErDiagram';
 import { ImpersonationDrawer } from './modals/ImpersonationDrawer';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type WorkspaceSubTab =
   | 'matrix'
+  | 'er-map'
   | 'memberships'
   | 'compare'
   | 'default-privs'
@@ -155,6 +158,7 @@ export const RbacWorkspace: React.FC<RbacWorkspaceProps> = ({
     badgeColor?: string;
   }> = [
       { key: 'matrix', label: 'Privilege Matrix', icon: <Grid3X3 size={13} /> },
+      { key: 'er-map', label: 'ER / Schema Map', icon: <Network size={13} /> },
       { key: 'memberships', label: 'Memberships', icon: <Users size={13} /> },
       { key: 'compare', label: 'Compare Roles', icon: <GitCompare size={13} /> },
       { key: 'default-privs', label: 'Default Privs', icon: <Star size={13} /> },
@@ -320,6 +324,7 @@ export const RbacWorkspace: React.FC<RbacWorkspaceProps> = ({
       <div
         className={`rbac-subtab-content ${
           subTab === 'matrix' ||
+          subTab === 'er-map' ||
           subTab === 'compare' ||
           subTab === 'default-privs' ||
           subTab === 'rls' ||
@@ -335,6 +340,15 @@ export const RbacWorkspace: React.FC<RbacWorkspaceProps> = ({
             catalog={overview.catalog}
             onAddOp={onAddOp}
             pendingOps={pendingOps}
+            globalSearch={globalSearch}
+            refreshKey={refreshKey}
+          />
+        )}
+        {subTab === 'er-map' && (
+          <SchemaErDiagram
+            role={role}
+            activeDatabase={activeDatabase}
+            onAddOp={onAddOp}
             globalSearch={globalSearch}
             refreshKey={refreshKey}
           />

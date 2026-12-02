@@ -6,6 +6,10 @@ export function CancelPgBackupJob() {
   return window['go']['main']['App']['CancelPgBackupJob']();
 }
 
+export function CapturePgCompareSnapshot(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['CapturePgCompareSnapshot'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function CheckPgBackupDiskSpace(arg1, arg2) {
   return window['go']['main']['App']['CheckPgBackupDiskSpace'](arg1, arg2);
 }
@@ -24,6 +28,10 @@ export function CloseSSHConsoleTab(arg1) {
 
 export function ComparePgBackupTOCs(arg1, arg2) {
   return window['go']['main']['App']['ComparePgBackupTOCs'](arg1, arg2);
+}
+
+export function ComparePgDatabases(arg1) {
+  return window['go']['main']['App']['ComparePgDatabases'](arg1);
 }
 
 export function ComparePlans(arg1, arg2, arg3, arg4) {
@@ -68,6 +76,14 @@ export function DeletePgBackupProfile(arg1) {
 
 export function DeletePgBackupSchedule(arg1) {
   return window['go']['main']['App']['DeletePgBackupSchedule'](arg1);
+}
+
+export function DeletePgComparePreset(arg1) {
+  return window['go']['main']['App']['DeletePgComparePreset'](arg1);
+}
+
+export function DeletePgCompareSnapshot(arg1) {
+  return window['go']['main']['App']['DeletePgCompareSnapshot'](arg1);
 }
 
 export function DeleteSSHCustomCommand(arg1) {
@@ -282,6 +298,10 @@ export function GetPgRoleParamSettings(arg1) {
   return window['go']['main']['App']['GetPgRoleParamSettings'](arg1);
 }
 
+export function GetPgSchemaERGraph(arg1) {
+  return window['go']['main']['App']['GetPgSchemaERGraph'](arg1);
+}
+
 export function GetPgSchemaPrivilegesForRole(arg1) {
   return window['go']['main']['App']['GetPgSchemaPrivilegesForRole'](arg1);
 }
@@ -346,8 +366,24 @@ export function ListPgBackupSchedules() {
   return window['go']['main']['App']['ListPgBackupSchedules']();
 }
 
+export function ListPgCompareDatabases(arg1) {
+  return window['go']['main']['App']['ListPgCompareDatabases'](arg1);
+}
+
+export function ListPgComparePresets() {
+  return window['go']['main']['App']['ListPgComparePresets']();
+}
+
+export function ListPgCompareSnapshots() {
+  return window['go']['main']['App']['ListPgCompareSnapshots']();
+}
+
 export function ListRemoteSSHDir(arg1) {
   return window['go']['main']['App']['ListRemoteSSHDir'](arg1);
+}
+
+export function LoadPgCompareScopeCatalog(arg1) {
+  return window['go']['main']['App']['LoadPgCompareScopeCatalog'](arg1);
 }
 
 export function OpenBackupFolderInOS(arg1) {
@@ -452,6 +488,14 @@ export function SavePgBackupSchedule(arg1) {
 
 export function SavePgBackupScriptFile(arg1, arg2) {
   return window['go']['main']['App']['SavePgBackupScriptFile'](arg1, arg2);
+}
+
+export function SavePgComparePreset(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SavePgComparePreset'](arg1, arg2, arg3, arg4);
+}
+
+export function SavePgCompareReportFile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SavePgCompareReportFile'](arg1, arg2, arg3);
 }
 
 export function SaveSSHCustomCommand(arg1) {

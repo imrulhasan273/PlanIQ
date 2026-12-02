@@ -191,6 +191,30 @@ func GetDB() (*Store, error) {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);
+
+		CREATE TABLE IF NOT EXISTS pg_schema_snapshots (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			tag TEXT DEFAULT '',
+			source_label TEXT DEFAULT '',
+			environment TEXT DEFAULT '',
+			database_name TEXT NOT NULL,
+			schema_count INTEGER NOT NULL DEFAULT 0,
+			table_count INTEGER NOT NULL DEFAULT 0,
+			object_count INTEGER NOT NULL DEFAULT 0,
+			size_bytes INTEGER NOT NULL DEFAULT 0,
+			snapshot_json TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS pg_compare_presets (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT DEFAULT '',
+			payload_json TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
 		`
 		if _, err := db.Exec(createSQL); err != nil {
 			initErr = fmt.Errorf("failed to init config db tables: %w", err)
@@ -1209,6 +1233,207 @@ func (s *Store) DeleteSqlScratchpadItem(id string) error {
 	defer s.mu.Unlock()
 
 	_, err := s.db.Exec(`DELETE FROM sql_scratchpad_items WHERE id = ?;`, id)
+	return err
+}
+
+// ─── PostgreSQL Schema Snapshots & Saved Compare Presets ─────────────────────
+
+// PgSchemaSnapshotSummary holds lightweight metadata for a saved point-in-time schema snapshot.
+type PgSchemaSnapshotSummary struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Tag          string `json:"tag,omitempty"`
+	SourceLabel  string `json:"sourceLabel,omitempty"`
+	Environment  string `json:"environment,omitempty"`
+	DatabaseName string `json:"databaseName"`
+	SchemaCount  int    `json:"schemaCount"`
+	TableCount   int    `json:"tableCount"`
+	ObjectCount  int    `json:"objectCount"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	CreatedAt    string `json:"createdAt"`
+}
+
+// PgSchemaSnapshotRecord stores the full JSON payload alongside snapshot metadata.
+type PgSchemaSnapshotRecord struct {
+	PgSchemaSnapshotSummary
+	SnapshotJSON string `json:"snapshotJson"`
+}
+
+// PgComparePreset saves a reusable Multi-DB Compare configuration (targets, scope & options).
+type PgComparePreset struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	PayloadJSON string `json:"payloadJson"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+// SaveSchemaSnapshot inserts or updates a point-in-time schema snapshot in SQLite.
+func (s *Store) SaveSchemaSnapshot(rec PgSchemaSnapshotRecord) (*PgSchemaSnapshotSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if strings.TrimSpace(rec.ID) == "" {
+		rec.ID = fmt.Sprintf("pgsnap_%d", time.Now().UnixNano())
+	}
+	if strings.TrimSpace(rec.CreatedAt) == "" {
+		rec.CreatedAt = now
+	}
+	if rec.SizeBytes <= 0 {
+		rec.SizeBytes = int64(len(rec.SnapshotJSON))
+	}
+
+	_, err := s.db.Exec(`
+		INSERT INTO pg_schema_snapshots (
+			id, name, tag, source_label, environment, database_name,
+			schema_count, table_count, object_count, size_bytes, snapshot_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			tag = excluded.tag,
+			source_label = excluded.source_label,
+			environment = excluded.environment,
+			database_name = excluded.database_name,
+			schema_count = excluded.schema_count,
+			table_count = excluded.table_count,
+			object_count = excluded.object_count,
+			size_bytes = excluded.size_bytes,
+			snapshot_json = excluded.snapshot_json;
+	`, rec.ID, strings.TrimSpace(rec.Name), strings.TrimSpace(rec.Tag), strings.TrimSpace(rec.SourceLabel),
+		strings.TrimSpace(rec.Environment), strings.TrimSpace(rec.DatabaseName),
+		rec.SchemaCount, rec.TableCount, rec.ObjectCount, rec.SizeBytes, rec.SnapshotJSON, rec.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	summary := rec.PgSchemaSnapshotSummary
+	return &summary, nil
+}
+
+// ListSchemaSnapshots returns metadata for all saved PostgreSQL schema snapshots ordered newest-first.
+func (s *Store) ListSchemaSnapshots() ([]PgSchemaSnapshotSummary, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rows, err := s.db.Query(`
+		SELECT id, name, tag, source_label, environment, database_name,
+		       schema_count, table_count, object_count, size_bytes, created_at
+		FROM pg_schema_snapshots
+		ORDER BY created_at DESC, name ASC;
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []PgSchemaSnapshotSummary{}
+	for rows.Next() {
+		var item PgSchemaSnapshotSummary
+		if err := rows.Scan(
+			&item.ID, &item.Name, &item.Tag, &item.SourceLabel, &item.Environment,
+			&item.DatabaseName, &item.SchemaCount, &item.TableCount, &item.ObjectCount,
+			&item.SizeBytes, &item.CreatedAt,
+		); err != nil {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// GetSchemaSnapshot loads a full schema snapshot payload by ID.
+func (s *Store) GetSchemaSnapshot(id string) (*PgSchemaSnapshotRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var rec PgSchemaSnapshotRecord
+	err := s.db.QueryRow(`
+		SELECT id, name, tag, source_label, environment, database_name,
+		       schema_count, table_count, object_count, size_bytes, snapshot_json, created_at
+		FROM pg_schema_snapshots
+		WHERE id = ?;
+	`, id).Scan(
+		&rec.ID, &rec.Name, &rec.Tag, &rec.SourceLabel, &rec.Environment,
+		&rec.DatabaseName, &rec.SchemaCount, &rec.TableCount, &rec.ObjectCount,
+		&rec.SizeBytes, &rec.SnapshotJSON, &rec.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// DeleteSchemaSnapshot deletes a saved schema snapshot by ID.
+func (s *Store) DeleteSchemaSnapshot(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Exec(`DELETE FROM pg_schema_snapshots WHERE id = ?;`, id)
+	return err
+}
+
+// SaveComparePreset saves or updates a reusable Multi-DB Compare preset in SQLite.
+func (s *Store) SaveComparePreset(p PgComparePreset) (*PgComparePreset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if strings.TrimSpace(p.ID) == "" {
+		p.ID = fmt.Sprintf("pgcmp_%d", time.Now().UnixNano())
+	}
+	if strings.TrimSpace(p.CreatedAt) == "" {
+		p.CreatedAt = now
+	}
+	p.UpdatedAt = now
+
+	_, err := s.db.Exec(`
+		INSERT INTO pg_compare_presets (id, name, description, payload_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			description = excluded.description,
+			payload_json = excluded.payload_json,
+			updated_at = excluded.updated_at;
+	`, p.ID, strings.TrimSpace(p.Name), strings.TrimSpace(p.Description), p.PayloadJSON, p.CreatedAt, p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// ListComparePresets returns all saved Multi-DB Compare presets ordered most recently updated first.
+func (s *Store) ListComparePresets() ([]PgComparePreset, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rows, err := s.db.Query(`
+		SELECT id, name, description, payload_json, created_at, updated_at
+		FROM pg_compare_presets
+		ORDER BY updated_at DESC, name ASC;
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []PgComparePreset{}
+	for rows.Next() {
+		var p PgComparePreset
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.PayloadJSON, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// DeleteComparePreset deletes a saved Multi-DB Compare preset by ID.
+func (s *Store) DeleteComparePreset(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Exec(`DELETE FROM pg_compare_presets WHERE id = ?;`, id)
 	return err
 }
 
