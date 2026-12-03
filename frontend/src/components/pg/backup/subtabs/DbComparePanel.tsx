@@ -58,6 +58,7 @@ import {
 } from '../../../../../wailsjs/go/main/App';
 import { formatLocalDateTime } from '../../../../utils/dateTime';
 import { CompareDiffInspector } from '../components/CompareDiffInspector';
+import { RowDataDiffModal } from '../components/RowDataDiffModal';
 import {
   buildSelectedSyncSQL,
   generateCompareCSV,
@@ -89,12 +90,14 @@ const DEFAULT_OPTIONS: PgMultiCompareOptions = {
   includeExtensions: false,
   includeRls: true,
   rowCountMode: 'none',
+  rowCountWorkers: 1,
   includeDataChecksum: false,
   includePrivileges: false,
   ignoreWhitespace: true,
   ignoreColumnOrder: false,
   ignoreSequenceValue: true,
   ignoreComments: true,
+  executionMode: 'local',
 };
 
 function envBadgeClass(env?: string): string {
@@ -153,6 +156,11 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [syncTargetId, setSyncTargetId] = useState<string>('');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [reportView, setReportView] = useState<'matrix' | 'row_audit'>('matrix');
+  const [runSchemaMatrix, setRunSchemaMatrix] = useState(true);
+  const [runRowCountAudit, setRunRowCountAudit] = useState(false);
+  const [auditDriftOnly, setAuditDriftOnly] = useState(false);
+  const [rowDiffTarget, setRowDiffTarget] = useState<{ schema: string; table: string } | null>(null);
 
   // ── Saved Presets & Time-Travel Snapshots State ───────────────────────────
   const [presets, setPresets] = useState<PgComparePreset[]>([]);
@@ -642,10 +650,44 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
   }, [scopeCatalog?.allTables, options.schemas, tableSearch]);
 
   // Run Multi-DB Compare
-  const handleRunCompare = async () => {
+  const handleRunCompare = async (overrideOptions?: PgMultiCompareOptions) => {
     if (targets.length < 2) {
       setRunError('Select at least 2 databases to compare.');
       return;
+    }
+    let effectiveOptions: PgMultiCompareOptions;
+    if (overrideOptions) {
+      effectiveOptions = overrideOptions;
+      setOptions(overrideOptions);
+      if (overrideOptions.rowCountMode !== 'none') {
+        setRunRowCountAudit(true);
+      }
+    } else if (runRowCountAudit && !runSchemaMatrix) {
+      effectiveOptions = {
+        ...options,
+        includeTables: true,
+        includeIndexes: false,
+        includeConstraints: false,
+        includeViews: false,
+        includeFunctions: false,
+        includeTriggers: false,
+        includeSequences: false,
+        includeTypes: false,
+        includeExtensions: false,
+        includeRls: false,
+        rowCountMode: options.rowCountMode === 'none' ? 'exact' : options.rowCountMode,
+      };
+    } else if (runRowCountAudit && runSchemaMatrix) {
+      effectiveOptions = {
+        ...options,
+        includeTables: true,
+        rowCountMode: options.rowCountMode === 'none' ? 'exact' : options.rowCountMode,
+      };
+    } else {
+      effectiveOptions = {
+        ...options,
+        rowCountMode: 'none',
+      };
     }
     setRunning(true);
     setElapsedMs(0);
@@ -656,13 +698,16 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
     try {
       const res = (await ComparePgDatabases({
         targets,
-        options,
+        options: effectiveOptions,
       } as any)) as unknown as PgMultiCompareReport;
       setReport(res);
       const hasIssues =
         res.mismatchedObjects + res.missingObjects + res.extraObjects > 0;
       setStatusFilter(hasIssues ? 'issues' : 'all');
       setCategoryFilter('all');
+      if (!overrideOptions) {
+        setReportView(runRowCountAudit && !runSchemaMatrix ? 'row_audit' : 'matrix');
+      }
       setSetupCollapsed(true);
       const firstNonBase = res.summaries.find((s) => !s.isBaseline && s.connected);
       setSyncTargetId(firstNonBase?.targetId || '');
@@ -796,8 +841,8 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
         </div>
       )}
 
-      {/* ─── Top Setup & Configuration Card (Collapsible after first run) ─── */}
-      {setupCollapsed && report ? (
+      {/* ─── Top Setup & Configuration Card (Collapsible) ─── */}
+      {setupCollapsed ? (
         <div className="pgc-collapsed-bar">
           <div className="pgc-collapsed-left">
             <GitCompareArrows size={15} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
@@ -806,7 +851,7 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
             </span>
             <span className="pgc-sep">·</span>
             <span className="pgc-collapsed-item">
-              Baseline: <strong className="rbac-mono">{report.baselineLabel}</strong>
+              Baseline: <strong className="rbac-mono">{report?.baselineLabel || targets.find((t) => t.isBaseline)?.database || '—'}</strong>
             </span>
             <span className="pgc-sep">·</span>
             <span className="pgc-collapsed-item">
@@ -819,12 +864,46 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
                     : `${options.tables.length || 'Filtered'} Table(s)`}
               </strong>
             </span>
-            <span className="pgc-sep">·</span>
-            <span className="pgc-collapsed-item" style={{ color: 'var(--text-muted)' }}>
-              {report.durationMs}ms
-            </span>
+            {report && (
+              <>
+                <span className="pgc-sep">·</span>
+                <span className="pgc-collapsed-item" style={{ color: 'var(--text-muted)' }}>
+                  {report.durationMs}ms
+                </span>
+              </>
+            )}
           </div>
           <div className="pgc-collapsed-actions">
+            <label
+              className="pgc-inline-check"
+              style={{ fontSize: 11.5 }}
+              title="Include full Schema Matrix (tables, columns, indexes, constraints, views, functions, etc.)"
+            >
+              <input
+                type="checkbox"
+                checked={runSchemaMatrix}
+                onChange={(e) => {
+                  if (!e.target.checked && !runRowCountAudit) return;
+                  setRunSchemaMatrix(e.target.checked);
+                }}
+              />
+              <span>Schema Matrix</span>
+            </label>
+            <label
+              className="pgc-inline-check"
+              style={{ fontSize: 11.5 }}
+              title="Include cross-DB Row Count Audit across all compared tables"
+            >
+              <input
+                type="checkbox"
+                checked={runRowCountAudit}
+                onChange={(e) => {
+                  if (!e.target.checked && !runSchemaMatrix) return;
+                  setRunRowCountAudit(e.target.checked);
+                }}
+              />
+              <span>Row Count Audit</span>
+            </label>
             <button
               type="button"
               className="rbac-btn"
@@ -837,7 +916,7 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
               type="button"
               className="rbac-btn rbac-btn-primary"
               disabled={running || targets.length < 2}
-              onClick={handleRunCompare}
+              onClick={() => handleRunCompare()}
             >
               <RefreshCw size={13} className={running ? 'pgb-spin' : ''} />
               <span>{running ? `Comparing… ${(elapsedMs / 1000).toFixed(1)}s` : 'Re-run Compare'}</span>
@@ -909,17 +988,16 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
                 <History size={12} />
                 <span>Snapshots ({snapshots.length})</span>
               </button>
-              {report && (
-                <button
-                  type="button"
-                  className="rbac-btn"
-                  style={{ fontSize: 11.5 }}
-                  onClick={() => setSetupCollapsed(true)}
-                >
-                  <ChevronUp size={13} />
-                  <span>Collapse Setup</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className="rbac-btn"
+                style={{ fontSize: 11.5 }}
+                onClick={() => setSetupCollapsed(true)}
+                title="Collapse setup bar to maximize comparison workspace"
+              >
+                <ChevronUp size={13} />
+                <span>Collapse Setup</span>
+              </button>
             </div>
           </div>
 
@@ -1374,18 +1452,93 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
                   className="rbac-select"
                   style={{ fontSize: 11.5, padding: '3px 7px' }}
                   value={options.rowCountMode}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const mode = e.target.value as PgCompareRowCountMode;
                     setOptions((prev) => ({
                       ...prev,
-                      rowCountMode: e.target.value as PgCompareRowCountMode,
-                    }))
-                  }
+                      rowCountMode: mode,
+                    }));
+                    if (mode !== 'none') {
+                      setRunRowCountAudit(true);
+                    } else if (runSchemaMatrix) {
+                      setRunRowCountAudit(false);
+                    }
+                  }}
                 >
                   <option value="none">Off (Schema Only)</option>
                   <option value="estimate">Fast Estimate (reltuples)</option>
                   <option value="exact">Exact COUNT(*)</option>
                 </select>
               </label>
+
+              {(options.rowCountMode === 'exact' || runRowCountAudit) && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <label className="pgc-select-inline" title="Choose Sequential or Parallel multi-worker COUNT(*) within each database">
+                    <span>Audit Count:</span>
+                    <select
+                      className="rbac-select"
+                      style={{
+                        fontSize: 11.5,
+                        padding: '3px 7px',
+                        borderColor: (options.rowCountWorkers ?? 1) > 1 ? 'rgba(56, 189, 248, 0.55)' : undefined,
+                      }}
+                      value={(options.rowCountWorkers ?? 1) > 1 ? 'parallel' : 'sequential'}
+                      onChange={(e) => {
+                        const isParallel = e.target.value === 'parallel';
+                        setOptions((prev) => ({
+                          ...prev,
+                          rowCountWorkers: isParallel ? (prev.rowCountWorkers && prev.rowCountWorkers > 1 ? prev.rowCountWorkers : 4) : 1,
+                        }));
+                      }}
+                    >
+                      <option value="sequential">Sequential</option>
+                      <option value="parallel">Parallel</option>
+                    </select>
+                  </label>
+                  {(options.rowCountWorkers ?? 1) > 1 && (
+                    <label className="pgc-select-inline" title="Number of concurrent table-counting workers per database">
+                      <span>Threads:</span>
+                      <select
+                        className="rbac-select rbac-mono"
+                        style={{ fontSize: 11.5, padding: '3px 7px', borderColor: 'rgba(56, 189, 248, 0.55)' }}
+                        value={options.rowCountWorkers ?? 4}
+                        onChange={(e) =>
+                          setOptions((prev) => ({
+                            ...prev,
+                            rowCountWorkers: Number(e.target.value) || 4,
+                          }))
+                        }
+                      >
+                        {[2, 3, 4, 5, 6, 8].map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {liveStatus?.sshTunneled && (
+                <label className="pgc-select-inline" title="Run catalog & row-count queries from your local Mac over the SSH tunnel, or directly on the VPS via SSH psql (much faster)">
+                  <span>Execution Mode:</span>
+                  <select
+                    className="rbac-select"
+                    style={{ fontSize: 11.5, padding: '3px 7px', borderColor: options.executionMode === 'remote_ssh' ? 'rgba(16, 185, 129, 0.55)' : undefined }}
+                    value={options.executionMode || 'local'}
+                    onChange={(e) =>
+                      setOptions((prev) => ({
+                        ...prev,
+                        executionMode: e.target.value as 'local' | 'remote_ssh',
+                      }))
+                    }
+                  >
+                    <option value="local">Local (SSH Tunnel)</option>
+                    <option value="remote_ssh">Direct on VPS (SSH · Fast)</option>
+                  </select>
+                </label>
+              )}
 
               <label
                 className="pgc-inline-check"
@@ -1405,13 +1558,50 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
               </label>
             </div>
 
-            <button
-              type="button"
-              className="rbac-btn rbac-btn-primary"
-              style={{ padding: '7px 16px', fontSize: 12.5, fontWeight: 700 }}
-              disabled={running || targets.length < 2}
-              onClick={handleRunCompare}
-            >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <label
+                className="pgc-inline-check"
+                style={{ fontSize: 12 }}
+                title="Fetch full Schema Matrix (tables, columns, indexes, constraints, views, functions, triggers)"
+              >
+                <input
+                  type="checkbox"
+                  checked={runSchemaMatrix}
+                  onChange={(e) => {
+                    if (!e.target.checked && !runRowCountAudit) return;
+                    setRunSchemaMatrix(e.target.checked);
+                  }}
+                />
+                <span>Schema Matrix</span>
+              </label>
+              <label
+                className="pgc-inline-check"
+                style={{ fontSize: 12 }}
+                title="Fetch cross-DB Row Count Audit (COUNT(*) / reltuples) across all tables"
+              >
+                <input
+                  type="checkbox"
+                  checked={runRowCountAudit}
+                  onChange={(e) => {
+                    if (!e.target.checked && !runSchemaMatrix) return;
+                    const checked = e.target.checked;
+                    setRunRowCountAudit(checked);
+                    if (checked && options.rowCountMode === 'none') {
+                      setOptions((prev) => ({ ...prev, rowCountMode: 'exact' }));
+                    } else if (!checked) {
+                      setOptions((prev) => ({ ...prev, rowCountMode: 'none' }));
+                    }
+                  }}
+                />
+                <span>Row Count Audit</span>
+              </label>
+              <button
+                type="button"
+                className="rbac-btn rbac-btn-primary"
+                style={{ padding: '7px 16px', fontSize: 12.5, fontWeight: 700 }}
+                disabled={running || targets.length < 2}
+                onClick={() => handleRunCompare()}
+              >
               {running ? (
                 <>
                   <RefreshCw size={14} className="pgb-spin" />
@@ -1423,7 +1613,8 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
                   <span>Run Multi-DB Compare</span>
                 </>
               )}
-            </button>
+              </button>
+            </div>
           </div>
 
           {showAdvancedOpts && (
@@ -1652,6 +1843,22 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
           {/* Report Toolbar */}
           <div className="pgc-report-toolbar">
             <div className="pgc-toolbar-left">
+              <div className="pgc-seg-group" style={{ marginRight: 4 }}>
+                <button
+                  type="button"
+                  className={`pgc-seg-btn ${reportView === 'matrix' ? 'active' : ''}`}
+                  onClick={() => setReportView('matrix')}
+                >
+                  Schema Matrix
+                </button>
+                <button
+                  type="button"
+                  className={`pgc-seg-btn ${reportView === 'row_audit' ? 'active' : ''}`}
+                  onClick={() => setReportView('row_audit')}
+                >
+                  Row Count Audit ({report.rows.filter((r) => r.category === 'table').length})
+                </button>
+              </div>
               <div className="pgc-status-pills">
                 {(
                   [
@@ -1820,8 +2027,193 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
             </span>
           </div>
 
-          {/* Main Comparison Matrix + Optional Right Inspector */}
-          <div className="pgc-main-split">
+          {/* ─── Row Count Audit Section (Cross-DB) OR Main Comparison Matrix ─── */}
+          {reportView === 'row_audit' ? (() => {
+            const q = rowSearch.trim().toLowerCase();
+            const tableRows = report.rows.filter((r) => {
+              if (r.category !== 'table') return false;
+              if (q && !`${r.schema}.${r.name}`.toLowerCase().includes(q)) return false;
+              return true;
+            });
+            const baseSum = report.summaries.find((s) => s.isBaseline) || report.summaries[0];
+            const hasAnyCounts = tableRows.some((r) =>
+              report.summaries.some((s) => typeof r.cells[s.targetId]?.rowCount === 'number'),
+            );
+            let parityCount = 0;
+            let driftCount = 0;
+            let totalBaseRows = 0;
+
+            const auditItems = tableRows.map((r) => {
+              const baseCell = baseSum ? r.cells[baseSum.targetId] : undefined;
+              const baseCnt = typeof baseCell?.rowCount === 'number' ? baseCell.rowCount : null;
+              if (baseCnt !== null) totalBaseRows += baseCnt;
+              let hasDrift = false;
+              for (const s of report.summaries) {
+                if (s.targetId === baseSum?.targetId) continue;
+                const tc = r.cells[s.targetId];
+                const tCnt = typeof tc?.rowCount === 'number' ? tc.rowCount : null;
+                if (tc?.status === 'absent' || tc?.status === 'missing' || tc?.status === 'error') {
+                  hasDrift = true;
+                } else if (baseCnt !== null && tCnt !== null && baseCnt !== tCnt) {
+                  hasDrift = true;
+                } else if (baseCell?.dataHash && tc?.dataHash && baseCell.dataHash !== tc.dataHash) {
+                  hasDrift = true;
+                }
+              }
+              if (hasDrift) driftCount++;
+              else parityCount++;
+              return { row: r, baseCnt, baseCell, hasDrift };
+            });
+
+            const displayedAudit = auditDriftOnly ? auditItems.filter((a) => a.hasDrift) : auditItems;
+
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="rbac-stat-pill rbac-mono">Tables Audited: {auditItems.length}</span>
+                    <span className="rbac-stat-pill rbac-mono" style={{ color: '#34d399', borderColor: 'rgba(16, 185, 129, 0.4)' }}>
+                      Exact Parity: {parityCount}
+                    </span>
+                    <span className="rbac-stat-pill rbac-mono" style={{ color: driftCount > 0 ? '#fbbf24' : '#94a3b8', borderColor: driftCount > 0 ? 'rgba(245, 158, 11, 0.45)' : undefined }}>
+                      Row Drift: {driftCount}
+                    </span>
+                    {hasAnyCounts && (
+                      <span className="rbac-stat-pill rbac-mono">
+                        Baseline Total: {totalBaseRows.toLocaleString()} rows
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-muted)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={auditDriftOnly}
+                        onChange={(e) => setAuditDriftOnly(e.target.checked)}
+                      />
+                      <span>Drift Only</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="rbac-btn rbac-btn-primary"
+                      disabled={running}
+                      onClick={() => handleRunCompare({ ...options, rowCountMode: 'exact' })}
+                      title="Re-run comparison with Exact COUNT(*) on every table across all compared DBs"
+                    >
+                      <RefreshCw size={12} className={running ? 'pgb-spin' : ''} />
+                      <span>{hasAnyCounts ? 'Refresh Exact Counts' : 'Run Exact Row Count Audit'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {!hasAnyCounts && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      background: 'rgba(56, 189, 248, 0.08)',
+                      border: '1px solid rgba(56, 189, 248, 0.3)',
+                      fontSize: 12,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    Row counts were set to <strong>Off (Schema Only)</strong> for this run. Click{' '}
+                    <strong>Run Exact Row Count Audit</strong> to compute exact <code>COUNT(*)</code> across all compared databases.
+                  </div>
+                )}
+
+                <div className="pgc-matrix-wrap">
+                  <table className="pgc-matrix-table">
+                    <thead>
+                      <tr>
+                        <th style={{ minWidth: 210 }}>Schema.Table</th>
+                        {report.summaries.map((s) => (
+                          <th key={s.targetId} style={{ minWidth: 150 }}>
+                            <div className="pgc-th-db">
+                              <div className="pgc-th-title">
+                                {s.isBaseline && (
+                                  <Star size={11} style={{ color: 'var(--accent-amber)' }} fill="currentColor" />
+                                )}
+                                <span>{s.label}</span>
+                              </div>
+                              <span className="pgc-th-sub">{s.isBaseline ? 'Baseline Count' : 'Count (Δ vs Base)'}</span>
+                            </div>
+                          </th>
+                        ))}
+                        <th style={{ minWidth: 110 }}>Audit Status</th>
+                        <th style={{ minWidth: 100 }}>Data Diff</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {displayedAudit.length === 0 ? (
+                        <tr>
+                          <td colSpan={report.summaries.length + 3} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                            {auditDriftOnly ? 'No row count or checksum drift detected across audited tables.' : 'No tables in current scope.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        displayedAudit.map(({ row: r, baseCnt, baseCell, hasDrift }) => (
+                          <tr key={r.key} className="pgc-matrix-row">
+                            <td className="rbac-mono pgc-obj-name">
+                              {r.schema ? `${r.schema}.${r.name}` : r.name}
+                            </td>
+                            {report.summaries.map((s) => {
+                              const c = r.cells[s.targetId];
+                              if (!c || c.status === 'absent' || c.status === 'missing') {
+                                return (
+                                  <td key={s.targetId} className="rbac-mono" style={{ color: 'var(--accent-red)' }}>
+                                    MISSING
+                                  </td>
+                                );
+                              }
+                              const cnt = typeof c.rowCount === 'number' ? c.rowCount : null;
+                              const delta = !s.isBaseline && baseCnt !== null && cnt !== null ? cnt - baseCnt : null;
+                              const hashDiff = !s.isBaseline && baseCell?.dataHash && c.dataHash && baseCell.dataHash !== c.dataHash;
+                              return (
+                                <td key={s.targetId} className="rbac-mono" style={{ fontSize: 11.5 }}>
+                                  <span>{cnt !== null ? cnt.toLocaleString() : '—'}</span>
+                                  {delta !== null && delta !== 0 && (
+                                    <span style={{ marginLeft: 6, color: delta > 0 ? '#38bdf8' : '#fb7185', fontWeight: 700 }}>
+                                      ({delta > 0 ? `+${delta.toLocaleString()}` : delta.toLocaleString()})
+                                    </span>
+                                  )}
+                                  {hashDiff && (
+                                    <span style={{ marginLeft: 6, fontSize: 10, color: '#fbbf24' }} title="Data MD5 checksum differs">
+                                      MD5≠
+                                    </span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                            <td>
+                              <span className={`pgc-status-pill ${hasDrift ? 'pgc-status-mismatch' : 'pgc-status-match'}`}>
+                                {hasDrift ? 'ROW DRIFT' : 'PARITY'}
+                              </span>
+                            </td>
+                            <td>
+                              {targets.filter((t) => !t.snapshotId).length >= 2 ? (
+                                <button
+                                  type="button"
+                                  className="rbac-btn"
+                                  style={{ fontSize: 10.5, padding: '3px 8px' }}
+                                  onClick={() => setRowDiffTarget({ schema: r.schema || 'public', table: r.name })}
+                                >
+                                  Diff Rows
+                                </button>
+                              ) : (
+                                <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>Live DBs only</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })() : (
+            <div className="pgc-main-split">
             <div className="pgc-matrix-wrap">
               <table className="pgc-matrix-table">
                 <thead>
@@ -1969,13 +2361,31 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
                                 );
                               })}
                               <td className="pgc-diff-desc" title={r.diffSummary}>
-                                {r.isBreaking && (
-                                  <AlertTriangle
-                                    size={12}
-                                    style={{ color: 'var(--accent-red)', marginRight: 5, verticalAlign: '-2px' }}
-                                  />
-                                )}
-                                {r.diffSummary}
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                  <span>
+                                    {r.isBreaking && (
+                                      <AlertTriangle
+                                        size={12}
+                                        style={{ color: 'var(--accent-red)', marginRight: 5, verticalAlign: '-2px' }}
+                                      />
+                                    )}
+                                    {r.diffSummary}
+                                  </span>
+                                  {r.category === 'table' && targets.filter((t) => !t.snapshotId).length >= 2 && (
+                                    <button
+                                      type="button"
+                                      className="rbac-btn"
+                                      style={{ fontSize: 10.5, padding: '2px 7px', flexShrink: 0 }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRowDiffTarget({ schema: r.schema || 'public', table: r.name });
+                                      }}
+                                      title="Compare actual table rows by primary key & generate data sync SQL"
+                                    >
+                                      Diff Rows
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1996,6 +2406,7 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
               />
             )}
           </div>
+          )}
         </div>
       )}
 
@@ -2339,6 +2750,22 @@ export const DbComparePanel: React.FC<DbComparePanelProps> = ({
           </div>
         </div>
       )}
+      {rowDiffTarget && (() => {
+        const liveTargets = targets.filter((t) => !t.snapshotId);
+        const baseT = liveTargets.find((t) => t.isBaseline) || liveTargets[0];
+        const others = liveTargets.filter((t) => t.id !== baseT?.id);
+        if (!baseT || others.length === 0) return null;
+        return (
+          <RowDataDiffModal
+            schema={rowDiffTarget.schema}
+            table={rowDiffTarget.table}
+            baselineTarget={baseT}
+            candidateTargets={others}
+            initialTargetId={focusDbId !== 'all' ? focusDbId : syncTargetId}
+            onClose={() => setRowDiffTarget(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

@@ -23,6 +23,8 @@ export function ComparePgBackupTOCs(arg1:string,arg2:string):Promise<pgbackup.To
 
 export function ComparePgDatabases(arg1:livedb.PgMultiCompareRequest):Promise<livedb.PgMultiCompareReport>;
 
+export function ComparePgTableRows(arg1:livedb.PgTableRowDiffRequest):Promise<livedb.PgTableRowDiffResult>;
+
 export function ComparePlans(arg1:string,arg2:string,arg3:string,arg4:string):Promise<sqlplan.PlanComparison>;
 
 export function ComparePostgresSchemas(arg1:string,arg2:string):Promise<livedb.SchemaDiffReport>;

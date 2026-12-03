@@ -34,6 +34,10 @@ export function ComparePgDatabases(arg1) {
   return window['go']['main']['App']['ComparePgDatabases'](arg1);
 }
 
+export function ComparePgTableRows(arg1) {
+  return window['go']['main']['App']['ComparePgTableRows'](arg1);
+}
+
 export function ComparePlans(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ComparePlans'](arg1, arg2, arg3, arg4);
 }

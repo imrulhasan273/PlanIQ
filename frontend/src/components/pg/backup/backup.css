@@ -350,9 +350,10 @@ input[type='checkbox'].pgb-checkbox:checked::after {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 12px;
-  padding: 12px 14px;
-  overflow: hidden;
+  gap: 10px;
+  padding: 10px 14px 20px;
+  overflow-y: auto;
+  overflow-x: hidden;
   position: relative;
 }
 
@@ -418,14 +419,12 @@ input[type='checkbox'].pgb-checkbox:checked::after {
 .pgc-setup-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 11px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   flex-shrink: 0;
-  max-height: 56vh;
-  overflow-y: auto;
 }
 
 .pgc-setup-header {
@@ -873,17 +872,18 @@ input[type='checkbox'].pgb-checkbox:checked::after {
 
 /* ── Empty State ── */
 .pgc-empty-state {
-  flex: 1;
-  min-height: 220px;
+  flex: 1 0 auto;
+  min-height: 150px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 10px 16px;
 }
 
 .pgc-empty-card {
-  max-width: 560px;
-  padding: 26px 28px;
+  max-width: 680px;
+  width: 100%;
+  padding: 18px 24px;
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -891,7 +891,7 @@ input[type='checkbox'].pgb-checkbox:checked::after {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .pgc-empty-icon {

@@ -525,3 +525,46 @@ func TestTimeTravelSnapshots_JSONRoundTripAndFilter(t *testing.T) {
 		t.Fatalf("expected RowCount cleared when RowCountMode=none")
 	}
 }
+
+func TestParseSSHCompareOutput(t *testing.T) {
+	raw := strings.Join([]string{
+		`SCHEMAS:[{"ns":"core"},{"ns":"public"}]`,
+		`TABLES:[{"schema":"core","tbl":"users","kind":"BASE TABLE","est_rows":12,"tbl_comment":"","att_num":1,"col_name":"id","data_type":"bigint","is_nullable":false,"def_val":"","identity":"a","generated":"","col_comment":""}]`,
+		`ROWCOUNTS:[{"k":"core.users","cnt":42}]`,
+		`CHECKSUMS:[{"k":"core.users","h":"abc123"}]`,
+		`INDEXES:[{"s":"core","t":"users","n":"users_pkey","d":"CREATE UNIQUE INDEX users_pkey ON core.users USING btree (id)"}]`,
+	}, "\n")
+
+	snap := parseSSHCompareOutput(raw, PgMultiCompareOptions{
+		ScopeMode:           "full",
+		IncludeTables:       true,
+		IncludeIndexes:      true,
+		RowCountMode:        "exact",
+		IncludeDataChecksum: true,
+	})
+	if len(snap.Schemas) != 2 {
+		t.Fatalf("expected 2 schemas, got %d", len(snap.Schemas))
+	}
+	tbl, ok := snap.Tables["core.users"]
+	if !ok || len(tbl.Columns) != 1 || tbl.RowCount == nil || *tbl.RowCount != 42 || tbl.DataHash != "abc123" {
+		t.Fatalf("unexpected parsed table: %+v ok=%v", tbl, ok)
+	}
+	if _, ok := snap.Indexes["core.users.users_pkey"]; !ok {
+		t.Fatalf("expected users_pkey index")
+	}
+
+	applySSHRowCountsOutput(snap, "ROWCOUNTS:[{\"k\":\"core.users\",\n \"cnt\":99}]")
+	if got := snap.Tables["core.users"].RowCount; got == nil || *got != 99 {
+		t.Fatalf("expected updated parallel row count 99, got %v", got)
+	}
+
+	// Verify multi-line json_agg-style payloads also parse cleanly
+	multiLineRaw := "SCHEMAS:[{\"ns\":\"core\"},\n {\"ns\":\"mcq\"},\n {\"ns\":\"public\"}]\nTABLES:[{\"schema\":\"core\",\"tbl\":\"users\",\"kind\":\"BASE TABLE\",\"est_rows\":5,\"tbl_comment\":\"\",\"att_num\":1,\"col_name\":\"id\",\"data_type\":\"bigint\",\"is_nullable\":false,\"def_val\":\"\",\"identity\":\"a\",\"generated\":\"\",\"col_comment\":\"\"}]\n"
+	snap2 := parseSSHCompareOutput(multiLineRaw, PgMultiCompareOptions{
+		ScopeMode:     "full",
+		IncludeTables: true,
+	})
+	if len(snap2.Schemas) != 3 || len(snap2.Tables) != 1 {
+		t.Fatalf("expected 3 schemas and 1 table from multi-line payload, got schemas=%d tables=%d", len(snap2.Schemas), len(snap2.Tables))
+	}
+}

@@ -57,12 +57,14 @@ export interface PgMultiCompareOptions {
   includeExtensions: boolean;
   includeRls: boolean;
   rowCountMode: PgCompareRowCountMode;
+  rowCountWorkers?: number;
   includeDataChecksum: boolean;
   includePrivileges: boolean;
   ignoreWhitespace: boolean;
   ignoreColumnOrder: boolean;
   ignoreSequenceValue: boolean;
   ignoreComments: boolean;
+  executionMode?: 'local' | 'remote_ssh';
 }
 
 export interface PgMultiCompareRequest {

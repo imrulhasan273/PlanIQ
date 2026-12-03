@@ -5,14 +5,33 @@
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
     <title>PlanIQ — Database Execution Plan Visualizer & AI Advisor</title>
     <link rel="icon" type="image/png" href="/appicon.png" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #0a0f1d;
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      }
+      @keyframes planiqBootSpin {
+        to { transform: rotate(360deg); }
+      }
+    </style>
 </head>
-<body>
-<div id="root"></div>
+<body style="background:#0a0f1d;color:#f8fafc;">
+<div id="root">
+  <div id="planiq-boot-splash" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0a0f1d;color:#e2e8f0;">
+    <div style="width:28px;height:28px;border-radius:50%;border:2.5px solid rgba(56,189,248,0.25);border-top-color:#38bdf8;animation:planiqBootSpin 0.8s linear infinite;"></div>
+    <div style="font-size:13px;font-weight:600;letter-spacing:0.02em;color:#94a3b8;">Loading PlanIQ Studio…</div>
+  </div>
+</div>
 <script>
   (function () {
     function showFatal(msg) {
       var root = document.getElementById('root');
-      if (!root || root.childElementCount > 0) return;
+      if (!root) return;
+      var first = root.firstElementChild;
+      if (first && first.id !== 'planiq-boot-splash') return;
       root.innerHTML =
         '<div style="min-height:100vh;background:#0f172a;color:#f8fafc;padding:28px;font-family:ui-monospace,Menlo,monospace;">' +
         '<h2 style="color:#fda4af;margin:0 0 10px 0;">PlanIQ Startup Error</h2>' +

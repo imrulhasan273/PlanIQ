@@ -2196,12 +2196,14 @@ export namespace livedb {
 	    includeExtensions: boolean;
 	    includeRls: boolean;
 	    rowCountMode: string;
+	    rowCountWorkers?: number;
 	    includeDataChecksum: boolean;
 	    includePrivileges: boolean;
 	    ignoreWhitespace: boolean;
 	    ignoreColumnOrder: boolean;
 	    ignoreSequenceValue: boolean;
 	    ignoreComments: boolean;
+	    executionMode?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PgMultiCompareOptions(source);
@@ -2223,12 +2225,14 @@ export namespace livedb {
 	        this.includeExtensions = source["includeExtensions"];
 	        this.includeRls = source["includeRls"];
 	        this.rowCountMode = source["rowCountMode"];
+	        this.rowCountWorkers = source["rowCountWorkers"];
 	        this.includeDataChecksum = source["includeDataChecksum"];
 	        this.includePrivileges = source["includePrivileges"];
 	        this.ignoreWhitespace = source["ignoreWhitespace"];
 	        this.ignoreColumnOrder = source["ignoreColumnOrder"];
 	        this.ignoreSequenceValue = source["ignoreSequenceValue"];
 	        this.ignoreComments = source["ignoreComments"];
+	        this.executionMode = source["executionMode"];
 	    }
 	}
 	export class PgMultiCompareReport {
@@ -2556,6 +2560,24 @@ export namespace livedb {
 	        this.value = source["value"];
 	    }
 	}
+	export class PgRowDiffModified {
+	    key: string;
+	    baseValues: Record<string, string>;
+	    targetValues: Record<string, string>;
+	    changedColumns: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PgRowDiffModified(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.baseValues = source["baseValues"];
+	        this.targetValues = source["targetValues"];
+	        this.changedColumns = source["changedColumns"];
+	    }
+	}
 	export class PgSchemaPrivilege {
 	    schemaName: string;
 	    grantee: string;
@@ -2579,6 +2601,102 @@ export namespace livedb {
 	
 	
 	
+	export class PgTableRowDiffRequest {
+	    baselineTarget: PgCompareTargetInput;
+	    target: PgCompareTargetInput;
+	    schema: string;
+	    table: string;
+	    limit: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgTableRowDiffRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baselineTarget = this.convertValues(source["baselineTarget"], PgCompareTargetInput);
+	        this.target = this.convertValues(source["target"], PgCompareTargetInput);
+	        this.schema = source["schema"];
+	        this.table = source["table"];
+	        this.limit = source["limit"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PgTableRowDiffResult {
+	    schema: string;
+	    table: string;
+	    baselineLabel: string;
+	    targetLabel: string;
+	    pkColumns: string[];
+	    columns: string[];
+	    baseRowCount: number;
+	    targetRowCount: number;
+	    sampledLimit: number;
+	    truncated: boolean;
+	    missingInTarget: any[];
+	    extraInTarget: any[];
+	    modifiedRows: PgRowDiffModified[];
+	    syncSql: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PgTableRowDiffResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schema = source["schema"];
+	        this.table = source["table"];
+	        this.baselineLabel = source["baselineLabel"];
+	        this.targetLabel = source["targetLabel"];
+	        this.pkColumns = source["pkColumns"];
+	        this.columns = source["columns"];
+	        this.baseRowCount = source["baseRowCount"];
+	        this.targetRowCount = source["targetRowCount"];
+	        this.sampledLimit = source["sampledLimit"];
+	        this.truncated = source["truncated"];
+	        this.missingInTarget = source["missingInTarget"];
+	        this.extraInTarget = source["extraInTarget"];
+	        this.modifiedRows = this.convertValues(source["modifiedRows"], PgRowDiffModified);
+	        this.syncSql = source["syncSql"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PgUserMapping {
 	    serverName: string;
 	    localRole: string;

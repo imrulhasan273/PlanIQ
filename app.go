@@ -2149,6 +2149,18 @@ func (a *App) ComparePgDatabases(req livedb.PgMultiCompareRequest) (*livedb.PgMu
 	return livedb.ComparePgDatabases(a.ctx, resolved, req.Options)
 }
 
+// ComparePgTableRows compares rows between a baseline and target PostgreSQL table by primary key.
+func (a *App) ComparePgTableRows(req livedb.PgTableRowDiffRequest) (*livedb.PgTableRowDiffResult, error) {
+	resolved, err := resolvePgCompareTargets([]livedb.PgCompareTargetInput{req.BaselineTarget, req.Target})
+	if err != nil {
+		return nil, err
+	}
+	if len(resolved) < 2 {
+		return nil, fmt.Errorf("both baseline and target connections are required")
+	}
+	return livedb.ComparePgTableRows(a.ctx, resolved[0], resolved[1], req.Schema, req.Table, req.Limit)
+}
+
 // SavePgCompareReportFile saves a generated Multi-DB Compare report (HTML, CSV, MD, JSON, SQL) via dialog.
 func (a *App) SavePgCompareReportFile(defaultFilename string, content string, format string) (string, error) {
 	if a.ctx == nil {

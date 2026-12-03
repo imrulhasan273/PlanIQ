@@ -60,12 +60,14 @@ type PgMultiCompareOptions struct {
 	IncludeExtensions   bool     `json:"includeExtensions"`
 	IncludeRLS          bool     `json:"includeRls"`
 	RowCountMode        string   `json:"rowCountMode"` // "none" | "estimate" | "exact"
+	RowCountWorkers     int      `json:"rowCountWorkers,omitempty"` // <=1 = sequential, 2..8 = parallel workers per DB
 	IncludeDataChecksum bool     `json:"includeDataChecksum"`
 	IncludePrivileges   bool     `json:"includePrivileges"`
 	IgnoreWhitespace    bool     `json:"ignoreWhitespace"`
 	IgnoreColumnOrder   bool     `json:"ignoreColumnOrder"`
 	IgnoreSequenceValue bool     `json:"ignoreSequenceValue"`
 	IgnoreComments      bool     `json:"ignoreComments"`
+	ExecutionMode       string   `json:"executionMode,omitempty"` // "local" | "remote_ssh"
 }
 
 // PgMultiCompareRequest is sent from the frontend to execute a multi-DB comparison.
@@ -698,6 +700,21 @@ func ComparePgDatabases(ctx context.Context, targets []PgCompareResolvedTarget, 
 			tCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
 
+			if strings.EqualFold(strings.TrimSpace(opts.ExecutionMode), "remote_ssh") {
+				if sshClient, rHost, rPort, ok := GetClient().getActiveSSHTunnelForCompare(t); ok {
+					snap, err := snapshotPostgresViaSSH(tCtx, sshClient, rHost, rPort, t.Config, opts)
+					mu.Lock()
+					if err != nil {
+						errs[t.ID] = err
+					} else {
+						snaps[t.ID] = snap
+					}
+					durations[t.ID] = time.Since(tStart).Milliseconds()
+					mu.Unlock()
+					return
+				}
+			}
+
 			db, tun, err := openTempPostgresForDiff(tCtx, t.Config)
 			if err != nil {
 				mu.Lock()
@@ -909,21 +926,152 @@ func snapshotPostgresMulti(ctx context.Context, db *sql.DB, opts PgMultiCompareO
 			}
 		}
 
-		// Optional Exact Row Count and/or Data Checksum (guarded so full DBs don't time out blindly)
+		// Optional Exact Row Count (sequential UNION ALL batches OR parallel multi-worker batches per DB)
+		if opts.RowCountMode == "exact" && len(tableOrder) > 0 {
+			workers := opts.RowCountWorkers
+			if workers > 8 {
+				workers = 8
+			}
+			if workers <= 1 || len(tableOrder) <= 1 {
+				const chunkSize = 50
+				for i := 0; i < len(tableOrder); i += chunkSize {
+					end := i + chunkSize
+					if end > len(tableOrder) {
+						end = len(tableOrder)
+					}
+					chunk := tableOrder[i:end]
+					parts := make([]string, len(chunk))
+					for idx, key := range chunk {
+						meta := snap.Tables[key]
+						qTbl := qualifyTablePG(meta.Schema, meta.Name)
+						parts[idx] = fmt.Sprintf("SELECT %s AS tbl, COUNT(*)::bigint AS cnt FROM %s", quoteLitPG(key), qTbl)
+					}
+					cCtx, cCancel := context.WithTimeout(ctx, 20*time.Second)
+					rows, bErr := db.QueryContext(cCtx, strings.Join(parts, " UNION ALL "))
+					if bErr == nil {
+						for rows.Next() {
+							var k string
+							var cnt int64
+							if err := rows.Scan(&k, &cnt); err == nil {
+								if meta, ok := snap.Tables[k]; ok {
+									v := cnt
+									meta.RowCount = &v
+									snap.Tables[k] = meta
+								}
+							}
+						}
+						_ = rows.Close()
+						cCancel()
+					} else {
+						cCancel()
+						for _, key := range chunk {
+							meta := snap.Tables[key]
+							qTbl := qualifyTablePG(meta.Schema, meta.Name)
+							sCtx, sCancel := context.WithTimeout(ctx, 8*time.Second)
+							var cnt int64
+							if err := db.QueryRowContext(sCtx, fmt.Sprintf("SELECT COUNT(*) FROM %s;", qTbl)).Scan(&cnt); err == nil {
+								v := cnt
+								meta.RowCount = &v
+								snap.Tables[key] = meta
+							}
+							sCancel()
+						}
+					}
+				}
+			} else {
+				if workers > len(tableOrder) {
+					workers = len(tableOrder)
+				}
+				db.SetMaxOpenConns(workers + 2)
+				// Divide into smaller UNION ALL batches so multiple PG workers count concurrently
+				numBatches := workers
+				if len(tableOrder) >= workers*4 {
+					numBatches = workers * 2
+				}
+				batches := make([][]string, 0, numBatches)
+				for b := 0; b < numBatches; b++ {
+					start := (b * len(tableOrder)) / numBatches
+					end := ((b + 1) * len(tableOrder)) / numBatches
+					if end > start {
+						batches = append(batches, tableOrder[start:end])
+					}
+				}
+				batchCh := make(chan []string, len(batches))
+				for _, b := range batches {
+					batchCh <- b
+				}
+				close(batchCh)
+
+				var rcMu sync.Mutex
+				var rcWg sync.WaitGroup
+				for w := 0; w < workers; w++ {
+					rcWg.Add(1)
+					go func() {
+						defer rcWg.Done()
+						for chunk := range batchCh {
+							parts := make([]string, len(chunk))
+							for idx, key := range chunk {
+								rcMu.Lock()
+								meta := snap.Tables[key]
+								rcMu.Unlock()
+								qTbl := qualifyTablePG(meta.Schema, meta.Name)
+								parts[idx] = fmt.Sprintf("SELECT %s AS tbl, COUNT(*)::bigint AS cnt FROM %s", quoteLitPG(key), qTbl)
+							}
+							cCtx, cCancel := context.WithTimeout(ctx, 20*time.Second)
+							rows, bErr := db.QueryContext(cCtx, strings.Join(parts, " UNION ALL "))
+							if bErr == nil {
+								updates := map[string]int64{}
+								for rows.Next() {
+									var k string
+									var cnt int64
+									if err := rows.Scan(&k, &cnt); err == nil {
+										updates[k] = cnt
+									}
+								}
+								_ = rows.Close()
+								cCancel()
+								rcMu.Lock()
+								for k, cnt := range updates {
+									if meta, ok := snap.Tables[k]; ok {
+										v := cnt
+										meta.RowCount = &v
+										snap.Tables[k] = meta
+									}
+								}
+								rcMu.Unlock()
+							} else {
+								cCancel()
+								for _, key := range chunk {
+									rcMu.Lock()
+									meta := snap.Tables[key]
+									rcMu.Unlock()
+									qTbl := qualifyTablePG(meta.Schema, meta.Name)
+									sCtx, sCancel := context.WithTimeout(ctx, 8*time.Second)
+									var cnt int64
+									if err := db.QueryRowContext(sCtx, fmt.Sprintf("SELECT COUNT(*) FROM %s;", qTbl)).Scan(&cnt); err == nil {
+										v := cnt
+										rcMu.Lock()
+										if cur, ok := snap.Tables[key]; ok {
+											cur.RowCount = &v
+											snap.Tables[key] = cur
+										}
+										rcMu.Unlock()
+									}
+									sCancel()
+								}
+							}
+						}
+					}()
+				}
+				rcWg.Wait()
+			}
+		}
+
+		// Optional Data Checksum & Table DDL
 		checksumEligible := opts.IncludeDataChecksum && (opts.ScopeMode == "tables" || len(tableOrder) <= 25)
 		for _, key := range tableOrder {
 			meta := snap.Tables[key]
 			qTbl := qualifyTablePG(meta.Schema, meta.Name)
-			if opts.RowCountMode == "exact" {
-				cCtx, cCancel := context.WithTimeout(ctx, 8*time.Second)
-				var cnt int64
-				err := db.QueryRowContext(cCtx, fmt.Sprintf("SELECT COUNT(*) FROM %s;", qTbl)).Scan(&cnt)
-				cCancel()
-				if err == nil {
-					v := cnt
-					meta.RowCount = &v
-				}
-			}
 			if checksumEligible {
 				hCtx, hCancel := context.WithTimeout(ctx, 10*time.Second)
 				var hash sql.NullString
